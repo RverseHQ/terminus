@@ -1,12 +1,13 @@
 import json
 import shutil
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO
 from uuid import uuid4
 
 from pydantic import JsonValue
 
+from terminus.document import Document, read_text
 from terminus.index import (
     clear_index,
     find_blocks,
@@ -19,8 +20,35 @@ from terminus.index import (
     open_index,
     unindex,
 )
-from terminus.models import Block, Document, Hit, Match, Page, Status, Text, Where
+from terminus.models import Block, Status, Where
 from terminus.parse import parse
+
+
+class Match(Block):
+    """命中的块"""
+
+    n: int
+    """在文本中的下标"""
+
+
+@dataclass
+class Hit:
+    """一次命中: 哪个文档, 命中了哪几块"""
+
+    document: Document
+    """命中的文档"""
+    blocks: list[Match]
+    """命中的块, 最相关的在前"""
+
+
+@dataclass
+class Page:
+    """一页文档"""
+
+    documents: list[Document]
+    """新放入的在前"""
+    cursor: str | None
+    """取下一页用, 最后一页为空"""
 
 
 class Library:
@@ -45,11 +73,6 @@ class Library:
             raise FileNotFoundError(f"文档不存在: {id}")
         return folder
 
-    def _text(self, id: str) -> Text:
-        """存储中的文本"""
-
-        return Text.model_validate_json((self._folder(id) / "text.json").read_bytes())
-
     def put(self, file: Path) -> str:
         """放入文件, 得到新文档, 写完 meta.json 才算存在"""
 
@@ -73,24 +96,16 @@ class Library:
         desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
         with open_index(self._index) as db:
             status, type = find_state(db, id)
-        error = self._text(id).error if status == Status.FAILED else None
-        return Document(id=id, desc=desc, status=status, type=type, error=error, **meta)
-
-    def file(self, id: str) -> BinaryIO:
-        """打开文件流, 用完要关闭"""
-
-        return (self._folder(id) / "file").open("rb")
-
-    def text(self, id: str, blocks: tuple[int, int] | None = None) -> list[Block]:
-        """读取文本, 默认全部
-
-        参数
-        - blocks: 块的下标范围, 含头不含尾, 越界的部分忽略
-        """
-
-        text = self._text(id).blocks
-        start, end = blocks or (0, len(text))
-        return text[max(start, 0) : max(end, 0)]
+        return Document(
+            id=id,
+            name=meta["name"],
+            created_at=datetime.fromisoformat(meta["created_at"]),
+            status=status,
+            type=type,
+            error=read_text(folder).error if status == Status.FAILED else None,
+            desc=desc,
+            folder=folder,
+        )
 
     def delete(self, id: str) -> None:
         """删除文档和它的三个部分, 中断后可以再删一次"""
@@ -124,9 +139,10 @@ class Library:
 
         hits = []
         for id, numbers in matched.items():
-            blocks = self.text(id)
+            document = self.get(id)
+            blocks = document.text()
             matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
-            hits.append(Hit(**self.get(id).model_dump(), blocks=matches))
+            hits.append(Hit(document=document, blocks=matches))
         return hits
 
     def list(self, where: Where, cursor: str | None = None) -> Page:
@@ -160,7 +176,7 @@ def process_pending(library: Library) -> None:
         try:
             if (folder / "text.json").exists():
                 with open_index(library._index) as db:
-                    index_text(db, id, library._text(id))
+                    index_text(db, id, read_text(folder))
             else:
                 process(library, id)
         except FileNotFoundError:
@@ -179,4 +195,4 @@ def rebuild(library: Library) -> None:
             for desc in folder.glob("desc/*.json"):
                 index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
             if (folder / "text.json").exists():
-                index_text(db, folder.name, library._text(folder.name))
+                index_text(db, folder.name, read_text(folder))

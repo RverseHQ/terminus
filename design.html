@@ -161,19 +161,19 @@ dd { margin: 0; }
 </section>
 
 <section>
-  <h2>每个对象有自己的动词</h2>
-  <p>除了对库说的，都要传 <code>id</code>。检索，是知道要找什么，但不知道在哪个文档。获取，是已经知道要哪个文档。</p>
+  <h2>读在文档，改在库</h2>
+  <p>拿到文档，就能读它的一切；要改，得通过库。就像图书馆，书可以自己翻，登记卡只有管理员能改。检索，是知道要找什么，但不知道在哪个文档。获取，是已经知道要哪个文档。</p>
   <div class="scroll"><table class="verbs">
     <thead><tr><th>动词</th><th>对谁说</th><th>做什么</th></tr></thead>
     <tbody>
       <tr><td><code class="f">put(file) → id</code></td><td>库</td><td>放入一个文件，得到一个新文档。存好文件就返回，解析在后台进行</td></tr>
       <tr><td><code class="f">list(where, cursor)</code></td><td>库</td><td>分页列出文档，附带描述。可以按字段筛选，条件写成 <code>{}</code> 就是全部文档</td></tr>
-      <tr class="group"><td><code class="f">search(query, where, k)</code></td><td>库</td><td>返回排好序的文档，附带描述，以及命中的块和它在文件中的位置</td></tr>
-      <tr><td><code class="f">get(id)</code></td><td>文档</td><td>返回元信息、文本的状态和全部描述</td></tr>
-      <tr class="group"><td><code class="f">delete(id)</code></td><td>文档</td><td>删除文档，连同它的文件、文本和描述</td></tr>
-      <tr><td><code class="f">file(id)</code></td><td>文件</td><td>以文件流读取</td></tr>
-      <tr><td><code class="f">text(id, blocks)</code></td><td>文本</td><td>读取文本，可以只读一段块</td></tr>
-      <tr><td><code class="d">describe(id, name, records)</code></td><td>描述</td><td>写入一种描述，再次写入即覆盖。读取随 <code>get</code> 一起返回</td></tr>
+      <tr><td><code class="f">search(query, where, k)</code></td><td>库</td><td>返回排好序的命中，每个命中是一个文档，加上命中的块和它在文件中的位置</td></tr>
+      <tr><td><code class="f">get(id)</code></td><td>库</td><td>取出一个文档，带着元信息、文本的状态和全部描述</td></tr>
+      <tr><td><code class="d">describe(id, name, records)</code></td><td>库</td><td>给文档写入一种描述，再次写入即覆盖</td></tr>
+      <tr class="group"><td><code class="f">delete(id)</code></td><td>库</td><td>删除文档，连同它的文件、文本和描述</td></tr>
+      <tr><td><code class="f">file()</code></td><td>文档</td><td>以文件流读取它的文件</td></tr>
+      <tr><td><code class="f">text(blocks)</code></td><td>文档</td><td>读取它的文本，可以只读一段块</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -242,7 +242,7 @@ dd { margin: 0; }
     }</span>,
     k=100,
 )</pre></div>
-    <div class="panel"><h3>在候选里精确查找，再阅读</h3><pre>search(
+    <div class="panel"><h3>在候选里精确查找，再阅读</h3><pre>hits = search(
     '"0.05%"',  <span class="f"># 引号表示精确匹配</span>
     <span class="d">where={
         "Access.acl": {"any": ["财务部"]},
@@ -250,7 +250,7 @@ dd { margin: 0; }
     }</span>,
     k=20,
 )
-text(id, blocks=(120, 140))</pre></div>
+hits[0].document.text(blocks=(120, 140))</pre></div>
   </div>
   <p style="margin-top:20px"><b>描述不决定怎么搜，只限定在哪里搜。</b>结果会带上描述，业务可以直接展示，或据此判断优先级。条件只有"包含任一"和"数值或日期范围"，彼此同时满足，并且在排序之前执行。</p>
   <p><b>中文按两个字滑动切分。</b>"违约责任"切成"违约、约责、责任"，不需要词典，同一个索引还能做精确匹配。英文和编号整体保留，并另存拆开的部分。</p>
@@ -291,7 +291,7 @@ text(id, blocks=(120, 140))</pre></div>
   <div class="panel"><pre>library = Library(storage=S3("s3://contracts"), index="./index.db")  <span class="f"># 现在</span>
 library = Client("https://contracts-library.internal")               <span class="f"># 以后</span></pre></div>
   <dl>
-    <div><dt>进出都是普通数据</dt><dd>只有字符串、数字、JSON 和文件流，没有回调，也不返回 Python 特有的对象。</dd></div>
+    <div><dt>进出都是普通数据</dt><dd>只有字符串、数字、JSON 和文件流，没有回调。文档除了字段，只多两个读取的方法。</dd></div>
     <div><dt>错误有固定类型</dt><dd>例如文档不存在、条件写错了。不把 S3 或 SQLite 的异常直接交给业务。</dd></div>
     <div><dt>慢操作不阻塞</dt><dd>解析在后台进行，<code>get</code> 给出处理中、可检索或失败，失败时附带原因。</dd></div>
     <div><dt>大内容按需读取</dt><dd>文本按块读，文件用文件流，文档列表分页。</dd></div>
