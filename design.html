@@ -291,7 +291,7 @@ files = Client("https://contracts-files.internal")              <span class="f">
   <dl>
     <div><dt>放入成功，就不会丢</dt><dd><code>put</code> 返回时，原件已写入存储。</dd></div>
     <div><dt>描述和删除立即生效</dt><dd>调用返回后，检索只按新描述筛选，也不会再出现已删除的文件。</dd></div>
-    <div><dt>先限定范围，再排序</dt><dd>范围外的文件不参与排序，也不会挤掉范围内的结果。</dd></div>
+    <div><dt>先限定范围，再排序</dt><dd>范围外的文件不会出现，也不会挤掉范围内的结果。BM25 按全部文件统计词的稀有程度，所以它们会轻微影响范围内的先后顺序。</dd></div>
     <div><dt>索引丢了，数据还在</dt><dd>从存储就能重建全部索引，不必重新解析，也不必让业务重写描述。</dd></div>
   </dl>
 </section>

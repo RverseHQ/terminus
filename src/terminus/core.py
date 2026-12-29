@@ -30,6 +30,16 @@ CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
 fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样
 """
 
+type Where = dict[str, dict[str, JsonValue]]
+"""筛选条件, 例如 {"Access.acl": {"any": ["财务部"]}}, 彼此同时满足"""
+
+OPERATORS = {
+    "any": "value IN (SELECT value FROM json_each(?))",
+    "gte": "value >= ? AND typeof(value) {type}",
+    "lte": "value <= ? AND typeof(value) {type}",
+}
+"""筛选方式, SQLite 认为文本总是大于数字, 所以范围只跟同类的值比"""
+
 TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
 """一串连续汉字, 或一个英文词, 编号, 数字"""
 
@@ -165,15 +175,41 @@ def match_expression(query: str) -> str:
     return " AND ".join([*exact, f"({' OR '.join(exact + loose)})"])
 
 
-def search(query: str, k: int) -> list[Hit]:
-    """按最相关的块给文件排序, 返回前 k 个"""
+def where_expression(where: Where) -> tuple[str, list[JsonValue]]:
+    """转成 SQL 条件和参数, 写错的条件直接报错, 忽略它会放大范围"""
 
+    clauses, params = ["TRUE"], []
+    for field, condition in where.items():
+        if field == "id" and condition.keys() == {"any"}:
+            clauses.append("id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(condition["any"]))
+            continue
+
+        name, dot, key = field.partition(".")
+        if not dot or not condition or not condition.keys() <= OPERATORS.keys():
+            raise ValueError(f"条件写错了: {field}: {condition}")
+
+        tests = ["name = ?", "key = ?"]
+        params += [name, key]
+        for operator, operand in condition.items():
+            type = "= 'text'" if isinstance(operand, str) else "<> 'text'"
+            tests.append(OPERATORS[operator].format(type=type))
+            params.append(json.dumps(operand) if operator == "any" else operand)
+        clauses.append(f"id IN (SELECT id FROM fields WHERE {' AND '.join(tests)})")
+    return " AND ".join(clauses), params
+
+
+def search(query: str, where: Where, k: int) -> list[Hit]:
+    """在 where 范围内按最相关的块给文件排序, 返回前 k 个"""
+
+    scope, params = where_expression(where)
     expression = match_expression(query)
     if not expression:
         return []
 
     with open_index() as db:
-        rows = db.execute("SELECT id, n FROM blocks WHERE blocks MATCH ? ORDER BY rank", (expression,)).fetchall()
+        sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank"
+        rows = db.execute(sql, (expression, *params)).fetchall()
 
     matched: dict[str, list[int]] = {}
     for id, n in rows:
