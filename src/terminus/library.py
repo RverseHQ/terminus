@@ -20,15 +20,8 @@ from terminus.index import (
     open_index,
     unindex,
 )
-from terminus.models import Block, Status, Where
+from terminus.models import Match, Status, Where
 from terminus.parse import parse
-
-
-class Match(Block):
-    """命中的块"""
-
-    n: int
-    """在文本中的下标"""
 
 
 @dataclass
@@ -137,13 +130,7 @@ class Library:
         with open_index(self._index) as db:
             matched = find_blocks(db, query, where, k)
 
-        hits = []
-        for id, numbers in matched.items():
-            document = self.get(id)
-            blocks = document.text()
-            matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
-            hits.append(Hit(document=document, blocks=matches))
-        return hits
+        return [Hit(document=self.get(id), blocks=blocks) for id, blocks in matched.items()]
 
     def list(self, where: Where, cursor: str | None = None) -> Page:
         """分页列出文档, 包括还没解析的"""

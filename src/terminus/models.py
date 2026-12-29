@@ -15,6 +15,13 @@ class Block(BaseModel):
     """在文件中的位置, 各格式的字段待定"""
 
 
+class Match(Block):
+    """命中的块"""
+
+    n: int
+    """在文本中的下标"""
+
+
 class Text(BaseModel):
     """文本, 也是 text.json 的格式"""
 

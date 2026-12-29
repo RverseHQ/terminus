@@ -7,18 +7,23 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from terminus.models import Status, Text, Where
+from terminus.models import Match, Status, Text, Where
 
 SCHEMA = """
-CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
-    id UNINDEXED, n UNINDEXED, bigrams, parts,
+CREATE TABLE IF NOT EXISTS blocks (key INTEGER PRIMARY KEY, id, n, text, at);
+CREATE INDEX IF NOT EXISTS blocks_by_id ON blocks (id, n);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
+    bigrams, parts,
+    content = '', contentless_delete = 1,
     tokenize = "unicode61 tokenchars '-_./'"
 );
 CREATE TABLE IF NOT EXISTS fields (id, name, key, value);
 CREATE INDEX IF NOT EXISTS fields_by_value ON fields (name, key, value);
 CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
 """
-"""blocks 一块一行, n 是块在文本中的下标, tokenchars 防止编号被 FTS5 再拆开
+"""blocks 一块一行, n 是块在文本中的下标, 存一份原文, 搜索时就不用读整份 text.json
+
+words 是 blocks 的全文索引, rowid 等于 key, 只存词不存内容, tokenchars 防止编号被 FTS5 再拆开
 
 fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样, core 自己的字段 name 为空
 """
@@ -114,6 +119,13 @@ def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
     db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
 
 
+def remove_blocks(db: sqlite3.Connection, id: str) -> None:
+    """移除文档的块"""
+
+    db.execute("DELETE FROM words WHERE rowid IN (SELECT key FROM blocks WHERE id = ?)", (id,))
+    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+
+
 def index_text(db: sqlite3.Connection, id: str, text: Text) -> None:
     """写入文本和它的状态, 再次写入即覆盖, 文档已被删除时什么也不写"""
 
@@ -125,9 +137,12 @@ def index_text(db: sqlite3.Connection, id: str, text: Text) -> None:
     db.execute("DELETE FROM fields WHERE id = ? AND name = '' AND key = 'type'", (id,))
     db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, text.type))
 
-    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(text.blocks)]
-    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
-    db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+    remove_blocks(db, id)
+    for n, block in enumerate(text.blocks):
+        row = (id, n, block.text, json.dumps(block.at, ensure_ascii=False))
+        key = db.execute("INSERT INTO blocks (id, n, text, at) VALUES (?, ?, ?, ?)", row).lastrowid
+        words = (key, " ".join(bigrams(block.text)), " ".join(parts(block.text)))
+        db.execute("INSERT INTO words (rowid, bigrams, parts) VALUES (?, ?, ?)", words)
 
 
 def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
@@ -146,7 +161,7 @@ def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[st
 def unindex(db: sqlite3.Connection, id: str) -> None:
     """移除文档的全部内容"""
 
-    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+    remove_blocks(db, id)
     db.execute("DELETE FROM fields WHERE id = ?", (id,))
 
 
@@ -154,6 +169,7 @@ def clear_index(db: sqlite3.Connection) -> None:
     """清空索引"""
 
     db.execute("DELETE FROM blocks")
+    db.execute("DELETE FROM words")
     db.execute("DELETE FROM fields")
 
 
@@ -172,19 +188,29 @@ def find_pending(db: sqlite3.Connection) -> list[str]:
     return [id for (id,) in rows]
 
 
-def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dict[str, list[int]]:
-    """按最相关的块给文档排序, 返回前 k 个文档的 id 和命中的块的下标"""
+def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dict[str, list[Match]]:
+    """按最相关的块给文档排序, 返回前 k 个文档的 id 和命中的块"""
 
     scope, params = where_expression(where)
     expression = match_expression(query)
     if not expression:
         return {}
 
-    sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank, id, n"
+    sql = f"""
+        SELECT id, key FROM words JOIN blocks ON key = words.rowid
+        WHERE words MATCH ? AND {scope} ORDER BY rank, id, n
+    """
     matched: dict[str, list[int]] = {}
-    for id, n in db.execute(sql, (expression, *params)):
-        matched.setdefault(id, []).append(n)
-    return dict(list(matched.items())[:k])
+    for id, key in db.execute(sql, (expression, *params)):
+        matched.setdefault(id, []).append(key)
+    return {id: [read_match(db, key) for key in keys] for id, keys in list(matched.items())[:k]}
+
+
+def read_match(db: sqlite3.Connection, key: int) -> Match:
+    """读出命中的块"""
+
+    n, text, at = db.execute("SELECT n, text, at FROM blocks WHERE key = ?", (key,)).fetchone()
+    return Match(n=n, text=text, at=json.loads(at))
 
 
 def find_documents(db: sqlite3.Connection, where: Where, cursor: str | None) -> tuple[list[str], str | None]:
