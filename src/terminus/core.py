@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
 """
 """blocks 一块一行, n 是块在正文中的下标, tokenchars 防止编号被 FTS5 再拆开
 
-fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样
+fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样, core 自己的字段 name 为空
 """
 
 type Where = dict[str, dict[str, JsonValue]]
@@ -40,6 +40,12 @@ OPERATORS = {
     "lte": "value <= ? AND typeof(value) {type}",
 }
 """筛选方式, SQLite 认为文本总是大于数字, 所以范围只跟同类的值比"""
+
+CORE_KEYS = {"id", "name", "created_at"}
+"""可以筛选的 core 字段"""
+
+PAGE_SIZE = 100
+"""每页文件数"""
 
 TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
 """一串连续汉字, 或一个英文词, 编号, 数字"""
@@ -78,6 +84,15 @@ class File(BaseModel):
     """业务写的描述, 按名称存放"""
 
 
+class Page(BaseModel):
+    """一页文件"""
+
+    files: list[File]
+    """新放入的在前"""
+    cursor: str | None
+    """取下一页用, 最后一页为空"""
+
+
 class Hit(File):
     """命中的文件"""
 
@@ -93,8 +108,12 @@ def put(file: Path) -> str:
     folder.mkdir(parents=True)
 
     shutil.copyfile(file, folder / "raw")
-    meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat()}
+    meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat(timespec="microseconds")}
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    with open_index() as db:
+        rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
+        db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
     return id
 
 
@@ -157,6 +176,9 @@ def process(id: str) -> None:
 
 def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
     """写入一种描述, 再次写入即覆盖, 嵌套对象只保存, 不能筛选"""
+
+    if not name.isidentifier():
+        raise ValueError(f"描述的名称只能用文字, 数字和下划线: {name}")
 
     folder = DATA / id / "desc"
     folder.mkdir(exist_ok=True)
@@ -226,13 +248,12 @@ def where_expression(where: Where) -> tuple[str, list[JsonValue]]:
 
     clauses, params = ["TRUE"], []
     for field, condition in where.items():
-        if field == "id" and condition.keys() == {"any"}:
-            clauses.append("id IN (SELECT value FROM json_each(?))")
-            params.append(json.dumps(condition["any"]))
-            continue
-
         name, dot, key = field.partition(".")
-        if not dot or not condition or not condition.keys() <= OPERATORS.keys():
+        if field in CORE_KEYS:
+            name, key = "", field
+        elif not dot:
+            raise ValueError(f"没有这个字段: {field}")
+        if not condition or not condition.keys() <= OPERATORS.keys():
             raise ValueError(f"条件写错了: {field}: {condition}")
 
         tests = ["name = ?", "key = ?"]
@@ -267,3 +288,22 @@ def search(query: str, where: Where, k: int) -> list[Hit]:
         matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
         hits.append(Hit(**get(id).model_dump(), blocks=matches))
     return hits
+
+
+def list_files(where: Where, cursor: str | None = None) -> Page:
+    """分页列出文件, 包括还没解析的"""
+
+    scope, params = where_expression(where)
+    if cursor:
+        scope += " AND (value, id) < (?, ?)"
+        params += cursor.split("/")
+
+    with open_index() as db:
+        sql = f"""
+            SELECT value, id FROM fields WHERE name = '' AND key = 'created_at' AND {scope}
+            ORDER BY value DESC, id DESC LIMIT ?
+        """
+        rows = db.execute(sql, (*params, PAGE_SIZE + 1)).fetchall()
+
+    page = rows[:PAGE_SIZE]
+    return Page(files=[get(id) for _, id in page], cursor="/".join(page[-1]) if len(rows) > PAGE_SIZE else None)
