@@ -1,3 +1,3 @@
-from terminus.core import Core
+from terminus.core import Library
 
-__all__ = ["Core"]
+__all__ = ["Library"]
