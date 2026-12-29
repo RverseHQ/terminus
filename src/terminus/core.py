@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, JsonValue, TypeAdapter
 
 DATA = Path("data")
 """存储根目录"""
@@ -34,6 +34,28 @@ class Block(BaseModel):
     """Markdown"""
     at: dict[str, JsonValue]
     """在原件中的位置, 各格式的字段待定"""
+
+
+BLOCKS = TypeAdapter(list[Block])
+"""text.json 的格式"""
+
+
+class Match(Block):
+    """命中的块"""
+
+    n: int
+    """在正文中的下标"""
+
+
+class Hit(BaseModel):
+    """命中的文件"""
+
+    id: str
+    """文件 id"""
+    name: str
+    """文件名"""
+    blocks: list[Match]
+    """命中的块, 最相关的在前"""
 
 
 def put(file: Path) -> str:
@@ -86,3 +108,39 @@ def index(id: str, blocks: list[Block]) -> None:
         db.execute(SCHEMA)
         db.execute("DELETE FROM blocks WHERE id = ?", (id,))
         db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+
+
+def match_expression(query: str) -> str:
+    """转成 FTS5 查询, 引号内必须原样出现, 其余任一出现即可"""
+
+    exact = [f'"{" ".join(tokens)}"' for phrase in re.findall(r'"([^"]+)"', query) if (tokens := bigrams(phrase))]
+    rest = re.sub(r'"[^"]+"', " ", query)
+    loose = [f'"{token}"' for token in bigrams(rest) + parts(rest)]
+    if not exact and not loose:
+        return ""
+
+    return " AND ".join([*exact, f"({' OR '.join(exact + loose)})"])
+
+
+def search(query: str, k: int) -> list[Hit]:
+    """按最相关的块给文件排序, 返回前 k 个"""
+
+    expression = match_expression(query)
+    if not expression:
+        return []
+
+    with closing(sqlite3.connect(INDEX)) as db, db:
+        db.execute(SCHEMA)
+        rows = db.execute("SELECT id, n FROM blocks WHERE blocks MATCH ? ORDER BY rank", (expression,)).fetchall()
+
+    matched: dict[str, list[int]] = {}
+    for id, n in rows:
+        matched.setdefault(id, []).append(n)
+
+    hits = []
+    for id, numbers in list(matched.items())[:k]:
+        meta = json.loads((DATA / id / "meta.json").read_text(encoding="utf-8"))
+        blocks = BLOCKS.validate_json((DATA / id / "text.json").read_bytes())
+        matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
+        hits.append(Hit(id=id, name=meta["name"], blocks=matches))
+    return hits
