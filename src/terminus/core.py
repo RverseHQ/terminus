@@ -110,6 +110,16 @@ def index(id: str, blocks: list[Block]) -> None:
         db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
 
 
+def process(id: str) -> None:
+    """解析并写入索引, 先写 text.json, 索引丢了才能重建"""
+
+    folder = DATA / id
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    blocks = parse(folder / "raw", meta["name"])
+    (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
+    index(id, blocks)
+
+
 def match_expression(query: str) -> str:
     """转成 FTS5 查询, 引号内必须原样出现, 其余任一出现即可"""
 
