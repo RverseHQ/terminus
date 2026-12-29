@@ -196,6 +196,19 @@ def get(id: str, part: Literal["text"] | None = None, blocks: tuple[int, int] | 
     return File(id=id, desc=desc, **meta)
 
 
+def delete(id: str) -> None:
+    """删除原件, 正文和描述, 中断后可以再删一次"""
+
+    with open_index() as db:
+        db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+        db.execute("DELETE FROM fields WHERE id = ?", (id,))
+
+    folder = DATA / id
+    (folder / "meta.json").unlink(missing_ok=True)
+    if folder.exists():
+        shutil.rmtree(folder)
+
+
 def match_expression(query: str) -> str:
     """转成 FTS5 查询, 引号内必须原样出现, 其余任一出现即可"""
 
