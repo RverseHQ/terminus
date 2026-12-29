@@ -1,0 +1,181 @@
+import json
+import re
+import sqlite3
+from collections.abc import Generator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from pydantic import JsonValue
+
+from terminus.models import Block, Where
+
+SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
+    id UNINDEXED, n UNINDEXED, bigrams, parts,
+    tokenize = "unicode61 tokenchars '-_./'"
+);
+CREATE TABLE IF NOT EXISTS fields (id, name, key, value);
+CREATE INDEX IF NOT EXISTS fields_by_value ON fields (name, key, value);
+CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
+"""
+"""blocks 一块一行, n 是块在文本中的下标, tokenchars 防止编号被 FTS5 再拆开
+
+fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样, core 自己的字段 name 为空
+"""
+
+OPERATORS = {
+    "any": "value IN (SELECT value FROM json_each(?))",
+    "gte": "value >= ? AND typeof(value) {type}",
+    "lte": "value <= ? AND typeof(value) {type}",
+}
+"""筛选方式, SQLite 认为文本总是大于数字, 所以范围只跟同类的值比"""
+
+CORE_KEYS = {"id", "name", "created_at"}
+"""可以筛选的 core 字段"""
+
+PAGE_SIZE = 100
+"""每页文档数"""
+
+TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
+"""一串连续汉字, 或一个英文词, 编号, 数字"""
+
+
+def bigrams(text: str) -> list[str]:
+    """汉字按两个字滑动切分, 英文和编号整体保留"""
+
+    tokens = []
+    for run in TOKEN.findall(text.lower()):
+        if run[0] >= "\u4e00" and len(run) > 1:
+            tokens += [run[i : i + 2] for i in range(len(run) - 1)]
+        else:
+            tokens.append(run)
+    return tokens
+
+
+def parts(text: str) -> list[str]:
+    """英文和编号拆开的部分, 混进 bigrams 会打断精确匹配, 所以另存"""
+
+    tokens = []
+    for run in TOKEN.findall(text.lower()):
+        pieces = re.findall(r"[a-z]+|[0-9]+", run)
+        if len(pieces) > 1:
+            tokens += pieces
+    return tokens
+
+
+def match_expression(query: str) -> str:
+    """转成 FTS5 查询, 引号内必须原样出现, 其余任一出现即可"""
+
+    exact = [f'"{" ".join(tokens)}"' for phrase in re.findall(r'"([^"]+)"', query) if (tokens := bigrams(phrase))]
+    rest = re.sub(r'"[^"]+"', " ", query)
+    loose = [f'"{token}"' for token in bigrams(rest) + parts(rest)]
+    if not exact and not loose:
+        return ""
+
+    return " AND ".join([*exact, f"({' OR '.join(exact + loose)})"])
+
+
+def where_expression(where: Where) -> tuple[str, list[JsonValue]]:
+    """转成 SQL 条件和参数, 写错的条件直接报错, 忽略它会放大范围"""
+
+    clauses, params = ["TRUE"], []
+    for field, condition in where.items():
+        name, dot, key = field.partition(".")
+        if field in CORE_KEYS:
+            name, key = "", field
+        elif not dot:
+            raise ValueError(f"没有这个字段: {field}")
+        if not condition or not condition.keys() <= OPERATORS.keys():
+            raise ValueError(f"条件写错了: {field}: {condition}")
+
+        tests = ["name = ?", "key = ?"]
+        params += [name, key]
+        for operator, operand in condition.items():
+            type = "= 'text'" if isinstance(operand, str) else "<> 'text'"
+            tests.append(OPERATORS[operator].format(type=type))
+            params.append(json.dumps(operand) if operator == "any" else operand)
+        clauses.append(f"id IN (SELECT id FROM fields WHERE {' AND '.join(tests)})")
+    return " AND ".join(clauses), params
+
+
+@contextmanager
+def open_index(path: Path) -> Generator[sqlite3.Connection]:
+    """打开索引, 正常退出时提交, 出错时回滚"""
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA)
+        yield db
+
+
+def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
+    """写入 core 自己的字段"""
+
+    rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+
+
+def index_text(db: sqlite3.Connection, id: str, blocks: list[Block]) -> None:
+    """写入文本, 再次写入即覆盖"""
+
+    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
+    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+    db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+
+
+def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+    """写入一种描述, 再次写入即覆盖"""
+
+    rows = []
+    for record in records:
+        for key, value in record.items():
+            values = value if isinstance(value, list) else [value]
+            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
+
+    db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+
+
+def unindex(db: sqlite3.Connection, id: str) -> None:
+    """移除文档的全部内容"""
+
+    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+    db.execute("DELETE FROM fields WHERE id = ?", (id,))
+
+
+def clear_index(db: sqlite3.Connection) -> None:
+    """清空索引"""
+
+    db.execute("DELETE FROM blocks")
+    db.execute("DELETE FROM fields")
+
+
+def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dict[str, list[int]]:
+    """按最相关的块给文档排序, 返回前 k 个文档的 id 和命中的块的下标"""
+
+    scope, params = where_expression(where)
+    expression = match_expression(query)
+    if not expression:
+        return {}
+
+    sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank"
+    matched: dict[str, list[int]] = {}
+    for id, n in db.execute(sql, (expression, *params)):
+        matched.setdefault(id, []).append(n)
+    return dict(list(matched.items())[:k])
+
+
+def find_documents(db: sqlite3.Connection, where: Where, cursor: str | None) -> tuple[list[str], str | None]:
+    """按放入时间从新到旧, 返回一页文档的 id 和下一页的 cursor"""
+
+    scope, params = where_expression(where)
+    if cursor:
+        scope += " AND (value, id) < (?, ?)"
+        params += cursor.split("/")
+
+    sql = f"""
+        SELECT value, id FROM fields WHERE name = '' AND key = 'created_at' AND {scope}
+        ORDER BY value DESC, id DESC LIMIT ?
+    """
+    rows = db.execute(sql, (*params, PAGE_SIZE + 1)).fetchall()
+    page = rows[:PAGE_SIZE]
+    return [id for _, id in page], "/".join(page[-1]) if len(rows) > PAGE_SIZE else None
