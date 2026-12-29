@@ -112,8 +112,7 @@ def put(file: Path) -> str:
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
     with open_index() as db:
-        rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
-        db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+        index_meta(db, id, meta)
     return id
 
 
@@ -155,13 +154,47 @@ def open_index() -> Generator[sqlite3.Connection]:
         yield db
 
 
-def index(id: str, blocks: list[Block]) -> None:
-    """把正文写入索引, 再次写入即覆盖"""
+def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
+    """写入 core 自己的字段"""
+
+    rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+
+
+def index_text(db: sqlite3.Connection, id: str, blocks: list[Block]) -> None:
+    """写入正文, 再次写入即覆盖"""
 
     rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
+    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+    db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+
+
+def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+    """写入一种描述, 再次写入即覆盖"""
+
+    rows = []
+    for record in records:
+        for key, value in record.items():
+            values = value if isinstance(value, list) else [value]
+            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
+
+    db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+
+
+def rebuild() -> None:
+    """从存储重建索引, 中断时旧索引不变"""
+
     with open_index() as db:
-        db.execute("DELETE FROM blocks WHERE id = ?", (id,))
-        db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+        db.execute("DELETE FROM blocks")
+        db.execute("DELETE FROM fields")
+        for file in DATA.glob("*/meta.json"):
+            folder = file.parent
+            index_meta(db, folder.name, json.loads(file.read_text(encoding="utf-8")))
+            for desc in folder.glob("desc/*.json"):
+                index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
+            if (folder / "text.json").exists():
+                index_text(db, folder.name, BLOCKS.validate_json((folder / "text.json").read_bytes()))
 
 
 def process(id: str) -> None:
@@ -171,7 +204,8 @@ def process(id: str) -> None:
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     blocks = parse(folder / "raw", meta["name"])
     (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
-    index(id, blocks)
+    with open_index() as db:
+        index_text(db, id, blocks)
 
 
 def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
@@ -184,15 +218,8 @@ def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
     folder.mkdir(exist_ok=True)
     (folder / f"{name}.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
 
-    rows = []
-    for record in records:
-        for key, value in record.items():
-            values = value if isinstance(value, list) else [value]
-            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
-
     with open_index() as db:
-        db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
-        db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+        index_desc(db, id, name, records)
 
 
 @overload
