@@ -6,7 +6,7 @@ from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, overload
+from typing import BinaryIO, Literal, overload
 from uuid import uuid4
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
@@ -198,22 +198,29 @@ def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
 @overload
 def get(id: str) -> File: ...
 @overload
+def get(id: str, part: Literal["raw"]) -> BinaryIO: ...
+@overload
 def get(id: str, part: Literal["text"], blocks: tuple[int, int] | None = None) -> list[Block]: ...
-def get(id: str, part: Literal["text"] | None = None, blocks: tuple[int, int] | None = None) -> File | list[Block]:
+def get(
+    id: str, part: Literal["raw", "text"] | None = None, blocks: tuple[int, int] | None = None
+) -> File | BinaryIO | list[Block]:
     """读取文件, 默认返回元信息
 
     参数
-    - part: "text" 返回正文
+    - part: "raw" 返回原件的文件流, 用完要关闭, "text" 返回正文
     - blocks: 正文块的下标范围, 含头不含尾, 越界的部分忽略
     """
 
     folder = DATA / id
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if part == "raw":
+        return (folder / "raw").open("rb")
+
     if part == "text":
         text = BLOCKS.validate_json((folder / "text.json").read_bytes())
         start, end = blocks or (0, len(text))
         return text[max(start, 0) : max(end, 0)]
 
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
     return File(id=id, desc=desc, **meta)
 
