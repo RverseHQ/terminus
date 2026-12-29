@@ -277,7 +277,7 @@ text(id, blocks=(120, 140))</pre></div>
     <div class="layer"><h3>业务</h3><p>身份与权限、描述的含义和校验、优先级、文档间的关系、跨文档汇总、问答，以及面向 LLM 的工具</p></div>
     <div class="down">↓ 只通过这些动词</div>
     <div class="layer core"><h3>core</h3><p>Python SDK，运行在业务进程里。保存文档，执行检索</p></div>
-    <div class="layer"><h3>解析进程</h3><p>同一个库，单独运行。找出还没有文本的文档，解析后写入文本和索引。中断后可以继续，不需要消息队列</p></div>
+    <div class="layer"><h3>解析进程</h3><p>同一个库，单独运行。找出处理中的文档，解析后写入文本和索引。中断后可以继续，不需要消息队列</p></div>
     <div class="pair">
       <div class="layer s3"><h3>存储</h3><p>唯一的持久数据。core 只要求能读、写、列出和删除，默认使用 S3</p></div>
       <div class="layer idx"><h3>索引</h3><p>本机的 SQLite 文件，由业务进程和解析进程共用，可从存储重建</p></div>
@@ -319,7 +319,7 @@ library = Client("https://contracts-library.internal")               <span class
     {name}.json        <span class="d"># 描述, 名称和字段由业务决定</span></pre></div>
     <div>
       <p><b>放入：</b>先写 <code>file</code>，再写 <code>meta.json</code>。没有 <code>meta.json</code> 的文档视为不存在。</p>
-      <p><b>解析：</b>先写 <code>text.json</code>，再更新索引。</p>
+      <p><b>解析：</b>先写 <code>text.json</code>，失败时写原因，再更新索引。状态记在索引里，和块同时写入，所以可检索就一定搜得到。失败不自动重试。</p>
       <p><b>描述：</b>先写存储，再更新索引，两者都完成才返回。</p>
       <p><b>删除：</b>先从索引移除，再删 <code>meta.json</code>，最后清理其余内容。</p>
     </div>

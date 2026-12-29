@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from terminus.models import Block, Where
+from terminus.models import Status, Text, Where
 
 SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
@@ -30,7 +30,7 @@ OPERATORS = {
 }
 """筛选方式, SQLite 认为文本总是大于数字, 所以范围只跟同类的值比"""
 
-CORE_KEYS = {"id", "name", "created_at"}
+CORE_KEYS = {"id", "name", "created_at", "type", "status"}
 """可以筛选的 core 字段"""
 
 PAGE_SIZE = 100
@@ -108,16 +108,24 @@ def open_index(path: Path) -> Generator[sqlite3.Connection]:
 
 
 def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
-    """写入 core 自己的字段"""
+    """写入新文档的元信息, 状态从 pending 开始"""
 
-    rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
+    rows = [(id, "", key, value) for key, value in {"id": id, **meta, "status": Status.PENDING}.items()]
     db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
 
 
-def index_text(db: sqlite3.Connection, id: str, blocks: list[Block]) -> None:
-    """写入文本, 再次写入即覆盖"""
+def index_text(db: sqlite3.Connection, id: str, text: Text) -> None:
+    """写入文本和它的状态, 再次写入即覆盖, 文档已被删除时什么也不写"""
 
-    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
+    status = Status.FAILED if text.error else Status.READY
+    updated = db.execute("UPDATE fields SET value = ? WHERE id = ? AND name = '' AND key = 'status'", (status, id))
+    if not updated.rowcount:
+        return
+
+    db.execute("DELETE FROM fields WHERE id = ? AND name = '' AND key = 'type'", (id,))
+    db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, text.type))
+
+    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(text.blocks)]
     db.execute("DELETE FROM blocks WHERE id = ?", (id,))
     db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
 
@@ -149,6 +157,21 @@ def clear_index(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM fields")
 
 
+def find_state(db: sqlite3.Connection, id: str) -> tuple[Status, str | None]:
+    """文本的状态和格式, 索引里没有就是还搜不到, 算作 pending"""
+
+    rows = db.execute("SELECT key, value FROM fields WHERE id = ? AND name = ''", (id,))
+    fields = dict(rows.fetchall())
+    return Status(fields.get("status", Status.PENDING)), fields.get("type")
+
+
+def find_pending(db: sqlite3.Connection) -> list[str]:
+    """还没处理完的文档 id"""
+
+    rows = db.execute("SELECT id FROM fields WHERE name = '' AND key = 'status' AND value = ?", (Status.PENDING,))
+    return [id for (id,) in rows]
+
+
 def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dict[str, list[int]]:
     """按最相关的块给文档排序, 返回前 k 个文档的 id 和命中的块的下标"""
 
@@ -157,7 +180,7 @@ def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dic
     if not expression:
         return {}
 
-    sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank"
+    sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank, id, n"
     matched: dict[str, list[int]] = {}
     for id, n in db.execute(sql, (expression, *params)):
         matched.setdefault(id, []).append(n)

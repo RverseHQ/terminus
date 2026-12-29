@@ -11,13 +11,15 @@ from terminus.index import (
     clear_index,
     find_blocks,
     find_documents,
+    find_pending,
+    find_state,
     index_desc,
     index_meta,
     index_text,
     open_index,
     unindex,
 )
-from terminus.models import BLOCKS, Block, Document, Hit, Match, Page, Where
+from terminus.models import Block, Document, Hit, Match, Page, Status, Text, Where
 from terminus.parse import parse
 
 
@@ -43,6 +45,11 @@ class Library:
             raise FileNotFoundError(f"文档不存在: {id}")
         return folder
 
+    def _text(self, id: str) -> Text:
+        """存储中的文本"""
+
+        return Text.model_validate_json((self._folder(id) / "text.json").read_bytes())
+
     def put(self, file: Path) -> str:
         """放入文件, 得到新文档, 写完 meta.json 才算存在"""
 
@@ -59,12 +66,15 @@ class Library:
         return id
 
     def get(self, id: str) -> Document:
-        """读取文档, 附带全部描述"""
+        """读取文档, 附带文本的状态和全部描述"""
 
         folder = self._folder(id)
         meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
-        return Document(id=id, desc=desc, **meta)
+        with open_index(self._index) as db:
+            status, type = find_state(db, id)
+        error = self._text(id).error if status == Status.FAILED else None
+        return Document(id=id, desc=desc, status=status, type=type, error=error, **meta)
 
     def file(self, id: str) -> BinaryIO:
         """打开文件流, 用完要关闭"""
@@ -78,7 +88,7 @@ class Library:
         - blocks: 块的下标范围, 含头不含尾, 越界的部分忽略
         """
 
-        text = BLOCKS.validate_json((self._folder(id) / "text.json").read_bytes())
+        text = self._text(id).blocks
         start, end = blocks or (0, len(text))
         return text[max(start, 0) : max(end, 0)]
 
@@ -128,14 +138,34 @@ class Library:
 
 
 def process(library: Library, id: str) -> None:
-    """解析并写入索引, 先写 text.json, 索引丢了才能重建"""
+    """解析并写入索引, 失败的文档要重试时也用它"""
 
-    folder = library._storage / id
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    blocks = parse(folder / "file", meta["name"])
-    (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
+    folder = library._folder(id)
+    text = parse(folder / "file", library.get(id).name)
+    draft = folder / "text.json.tmp"
+    draft.write_text(text.model_dump_json(), encoding="utf-8")
+    draft.replace(folder / "text.json")
     with open_index(library._index) as db:
-        index_text(db, id, blocks)
+        index_text(db, id, text)
+
+
+def process_pending(library: Library) -> None:
+    """处理所有 pending 的文档, 中断后再次运行会接着处理"""
+
+    with open_index(library._index) as db:
+        ids = find_pending(db)
+
+    for id in ids:
+        folder = library._storage / id
+        try:
+            if (folder / "text.json").exists():
+                with open_index(library._index) as db:
+                    index_text(db, id, library._text(id))
+            else:
+                process(library, id)
+        except FileNotFoundError:
+            if (folder / "meta.json").exists():
+                raise  # 不是因为文档中途被删
 
 
 def rebuild(library: Library) -> None:
@@ -149,4 +179,4 @@ def rebuild(library: Library) -> None:
             for desc in folder.glob("desc/*.json"):
                 index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
             if (folder / "text.json").exists():
-                index_text(db, folder.name, BLOCKS.validate_json((folder / "text.json").read_bytes()))
+                index_text(db, folder.name, library._text(folder.name))
