@@ -2,7 +2,8 @@ import json
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -19,9 +20,15 @@ SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
     id UNINDEXED, n UNINDEXED, bigrams, parts,
     tokenize = "unicode61 tokenchars '-_./'"
-)
+);
+CREATE TABLE IF NOT EXISTS fields (id, name, key, value);
+CREATE INDEX IF NOT EXISTS fields_by_value ON fields (name, key, value);
+CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
 """
-"""一块一行, n 是块在正文中的下标, tokenchars 防止编号被 FTS5 再拆开"""
+"""blocks 一块一行, n 是块在正文中的下标, tokenchars 防止编号被 FTS5 再拆开
+
+fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样
+"""
 
 TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
 """一串连续汉字, 或一个英文词, 编号, 数字"""
@@ -100,12 +107,20 @@ def parts(text: str) -> list[str]:
     return tokens
 
 
+@contextmanager
+def open_index() -> Generator[sqlite3.Connection]:
+    """打开索引, 正常退出时提交, 出错时回滚"""
+
+    with closing(sqlite3.connect(INDEX)) as db, db:
+        db.executescript(SCHEMA)
+        yield db
+
+
 def index(id: str, blocks: list[Block]) -> None:
     """把正文写入索引, 再次写入即覆盖"""
 
     rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
-    with closing(sqlite3.connect(INDEX)) as db, db:
-        db.execute(SCHEMA)
+    with open_index() as db:
         db.execute("DELETE FROM blocks WHERE id = ?", (id,))
         db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
 
@@ -118,6 +133,24 @@ def process(id: str) -> None:
     blocks = parse(folder / "raw", meta["name"])
     (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
     index(id, blocks)
+
+
+def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+    """写入一种描述, 再次写入即覆盖, 嵌套对象只保存, 不能筛选"""
+
+    folder = DATA / id / "desc"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+    rows = []
+    for record in records:
+        for key, value in record.items():
+            values = value if isinstance(value, list) else [value]
+            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
+
+    with open_index() as db:
+        db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
+        db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
 
 
 def match_expression(query: str) -> str:
@@ -139,8 +172,7 @@ def search(query: str, k: int) -> list[Hit]:
     if not expression:
         return []
 
-    with closing(sqlite3.connect(INDEX)) as db, db:
-        db.execute(SCHEMA)
+    with open_index() as db:
         rows = db.execute("SELECT id, n FROM blocks WHERE blocks MATCH ? ORDER BY rank", (expression,)).fetchall()
 
     matched: dict[str, list[int]] = {}
