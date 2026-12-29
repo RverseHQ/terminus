@@ -1,6 +1,8 @@
 import json
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +11,17 @@ from pydantic import BaseModel, JsonValue
 
 DATA = Path("data")
 """存储根目录"""
+
+INDEX = Path("index.db")
+"""索引文件, 可从存储重建"""
+
+SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
+    id UNINDEXED, n UNINDEXED, bigrams, parts,
+    tokenize = "unicode61 tokenchars '-_./'"
+)
+"""
+"""一块一行, n 是块在正文中的下标, tokenchars 防止编号被 FTS5 再拆开"""
 
 TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
 """一串连续汉字, 或一个英文词, 编号, 数字"""
@@ -63,3 +76,13 @@ def parts(text: str) -> list[str]:
         if len(pieces) > 1:
             tokens += pieces
     return tokens
+
+
+def index(id: str, blocks: list[Block]) -> None:
+    """把正文写入索引, 再次写入即覆盖"""
+
+    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
+    with closing(sqlite3.connect(INDEX)) as db, db:
+        db.execute(SCHEMA)
+        db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+        db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
