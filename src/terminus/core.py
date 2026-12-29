@@ -6,6 +6,7 @@ from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, overload
 from uuid import uuid4
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
@@ -64,13 +65,22 @@ class Match(Block):
     """在正文中的下标"""
 
 
-class Hit(BaseModel):
-    """命中的文件"""
+class File(BaseModel):
+    """文件的元信息"""
 
     id: str
     """文件 id"""
     name: str
     """文件名"""
+    created_at: datetime
+    """放进 core 的时间, 不是签署或发布时间"""
+    desc: dict[str, list[dict[str, JsonValue]]]
+    """业务写的描述, 按名称存放"""
+
+
+class Hit(File):
+    """命中的文件"""
+
     blocks: list[Match]
     """命中的块, 最相关的在前"""
 
@@ -163,6 +173,29 @@ def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
         db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
 
 
+@overload
+def get(id: str) -> File: ...
+@overload
+def get(id: str, part: Literal["text"], blocks: tuple[int, int] | None = None) -> list[Block]: ...
+def get(id: str, part: Literal["text"] | None = None, blocks: tuple[int, int] | None = None) -> File | list[Block]:
+    """读取文件, 默认返回元信息
+
+    参数
+    - part: "text" 返回正文
+    - blocks: 正文块的下标范围, 含头不含尾, 越界的部分忽略
+    """
+
+    folder = DATA / id
+    if part == "text":
+        text = BLOCKS.validate_json((folder / "text.json").read_bytes())
+        start, end = blocks or (0, len(text))
+        return text[max(start, 0) : max(end, 0)]
+
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
+    return File(id=id, desc=desc, **meta)
+
+
 def match_expression(query: str) -> str:
     """转成 FTS5 查询, 引号内必须原样出现, 其余任一出现即可"""
 
@@ -217,8 +250,7 @@ def search(query: str, where: Where, k: int) -> list[Hit]:
 
     hits = []
     for id, numbers in list(matched.items())[:k]:
-        meta = json.loads((DATA / id / "meta.json").read_text(encoding="utf-8"))
-        blocks = BLOCKS.validate_json((DATA / id / "text.json").read_bytes())
+        blocks = get(id, "text")
         matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
-        hits.append(Hit(id=id, name=meta["name"], blocks=matches))
+        hits.append(Hit(**get(id).model_dump(), blocks=matches))
     return hits
