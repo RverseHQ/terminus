@@ -11,12 +11,6 @@ from uuid import uuid4
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-DATA = Path("data")
-"""存储根目录"""
-
-INDEX = Path("index.db")
-"""索引文件, 可从存储重建"""
-
 SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS blocks USING fts5(
     id UNINDEXED, n UNINDEXED, bigrams, parts,
@@ -100,22 +94,6 @@ class Hit(File):
     """命中的块, 最相关的在前"""
 
 
-def put(file: Path) -> str:
-    """放入新文件, 写完 meta.json 才算存在"""
-
-    id = uuid4().hex
-    folder = DATA / id
-    folder.mkdir(parents=True)
-
-    shutil.copyfile(file, folder / "raw")
-    meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat(timespec="microseconds")}
-    (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-
-    with open_index() as db:
-        index_meta(db, id, meta)
-    return id
-
-
 def parse(raw: Path, name: str) -> list[Block]:
     """解析原件, raw 没有扩展名, 所以格式要从 name 看"""
 
@@ -143,126 +121,6 @@ def parts(text: str) -> list[str]:
         if len(pieces) > 1:
             tokens += pieces
     return tokens
-
-
-@contextmanager
-def open_index() -> Generator[sqlite3.Connection]:
-    """打开索引, 正常退出时提交, 出错时回滚"""
-
-    with closing(sqlite3.connect(INDEX)) as db, db:
-        db.executescript(SCHEMA)
-        yield db
-
-
-def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
-    """写入 core 自己的字段"""
-
-    rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
-    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
-
-
-def index_text(db: sqlite3.Connection, id: str, blocks: list[Block]) -> None:
-    """写入正文, 再次写入即覆盖"""
-
-    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
-    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
-    db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
-
-
-def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
-    """写入一种描述, 再次写入即覆盖"""
-
-    rows = []
-    for record in records:
-        for key, value in record.items():
-            values = value if isinstance(value, list) else [value]
-            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
-
-    db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
-    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
-
-
-def rebuild() -> None:
-    """从存储重建索引, 中断时旧索引不变"""
-
-    with open_index() as db:
-        db.execute("DELETE FROM blocks")
-        db.execute("DELETE FROM fields")
-        for file in DATA.glob("*/meta.json"):
-            folder = file.parent
-            index_meta(db, folder.name, json.loads(file.read_text(encoding="utf-8")))
-            for desc in folder.glob("desc/*.json"):
-                index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
-            if (folder / "text.json").exists():
-                index_text(db, folder.name, BLOCKS.validate_json((folder / "text.json").read_bytes()))
-
-
-def process(id: str) -> None:
-    """解析并写入索引, 先写 text.json, 索引丢了才能重建"""
-
-    folder = DATA / id
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    blocks = parse(folder / "raw", meta["name"])
-    (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
-    with open_index() as db:
-        index_text(db, id, blocks)
-
-
-def describe(id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
-    """写入一种描述, 再次写入即覆盖, 嵌套对象只保存, 不能筛选"""
-
-    if not name.isidentifier():
-        raise ValueError(f"描述的名称只能用文字, 数字和下划线: {name}")
-
-    folder = DATA / id / "desc"
-    folder.mkdir(exist_ok=True)
-    (folder / f"{name}.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
-
-    with open_index() as db:
-        index_desc(db, id, name, records)
-
-
-@overload
-def get(id: str) -> File: ...
-@overload
-def get(id: str, part: Literal["raw"]) -> BinaryIO: ...
-@overload
-def get(id: str, part: Literal["text"], blocks: tuple[int, int] | None = None) -> list[Block]: ...
-def get(
-    id: str, part: Literal["raw", "text"] | None = None, blocks: tuple[int, int] | None = None
-) -> File | BinaryIO | list[Block]:
-    """读取文件, 默认返回元信息
-
-    参数
-    - part: "raw" 返回原件的文件流, 用完要关闭, "text" 返回正文
-    - blocks: 正文块的下标范围, 含头不含尾, 越界的部分忽略
-    """
-
-    folder = DATA / id
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    if part == "raw":
-        return (folder / "raw").open("rb")
-
-    if part == "text":
-        text = BLOCKS.validate_json((folder / "text.json").read_bytes())
-        start, end = blocks or (0, len(text))
-        return text[max(start, 0) : max(end, 0)]
-
-    desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
-    return File(id=id, desc=desc, **meta)
-
-
-def delete(id: str) -> None:
-    """删除原件, 正文和描述, 中断后可以再删一次"""
-
-    with open_index() as db:
-        db.execute("DELETE FROM blocks WHERE id = ?", (id,))
-        db.execute("DELETE FROM fields WHERE id = ?", (id,))
-
-    folder = DATA / id
-    (folder / "meta.json").unlink(missing_ok=True)
-    if folder.exists():
-        shutil.rmtree(folder)
 
 
 def match_expression(query: str) -> str:
@@ -300,44 +158,189 @@ def where_expression(where: Where) -> tuple[str, list[JsonValue]]:
     return " AND ".join(clauses), params
 
 
-def search(query: str, where: Where, k: int) -> list[Hit]:
-    """在 where 范围内按最相关的块给文件排序, 返回前 k 个"""
+@contextmanager
+def open_index(path: Path) -> Generator[sqlite3.Connection]:
+    """打开索引, 正常退出时提交, 出错时回滚"""
 
-    scope, params = where_expression(where)
-    expression = match_expression(query)
-    if not expression:
-        return []
-
-    with open_index() as db:
-        sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank"
-        rows = db.execute(sql, (expression, *params)).fetchall()
-
-    matched: dict[str, list[int]] = {}
-    for id, n in rows:
-        matched.setdefault(id, []).append(n)
-
-    hits = []
-    for id, numbers in list(matched.items())[:k]:
-        blocks = get(id, "text")
-        matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
-        hits.append(Hit(**get(id).model_dump(), blocks=matches))
-    return hits
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA)
+        yield db
 
 
-def list_files(where: Where, cursor: str | None = None) -> Page:
-    """分页列出文件, 包括还没解析的"""
+def index_meta(db: sqlite3.Connection, id: str, meta: dict[str, str]) -> None:
+    """写入 core 自己的字段"""
 
-    scope, params = where_expression(where)
-    if cursor:
-        scope += " AND (value, id) < (?, ?)"
-        params += cursor.split("/")
+    rows = [(id, "", key, value) for key, value in {"id": id, **meta}.items()]
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
 
-    with open_index() as db:
-        sql = f"""
-            SELECT value, id FROM fields WHERE name = '' AND key = 'created_at' AND {scope}
-            ORDER BY value DESC, id DESC LIMIT ?
+
+def index_text(db: sqlite3.Connection, id: str, blocks: list[Block]) -> None:
+    """写入正文, 再次写入即覆盖"""
+
+    rows = [(id, n, " ".join(bigrams(b.text)), " ".join(parts(b.text))) for n, b in enumerate(blocks)]
+    db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+    db.executemany("INSERT INTO blocks VALUES (?, ?, ?, ?)", rows)
+
+
+def index_desc(db: sqlite3.Connection, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+    """写入一种描述, 再次写入即覆盖"""
+
+    rows = []
+    for record in records:
+        for key, value in record.items():
+            values = value if isinstance(value, list) else [value]
+            rows += [(id, name, key, v) for v in values if isinstance(v, str | int | float)]
+
+    db.execute("DELETE FROM fields WHERE id = ? AND name = ?", (id, name))
+    db.executemany("INSERT INTO fields VALUES (?, ?, ?, ?)", rows)
+
+
+class Core:
+    """一个文件库"""
+
+    def __init__(self, storage: Path, index: Path) -> None:
+        """打开文件库, 不存在时在首次写入时创建
+
+        参数
+        - storage: 存储目录, 唯一的持久数据
+        - index: 索引文件, 可以用 rebuild 从存储重建
         """
-        rows = db.execute(sql, (*params, PAGE_SIZE + 1)).fetchall()
 
-    page = rows[:PAGE_SIZE]
-    return Page(files=[get(id) for _, id in page], cursor="/".join(page[-1]) if len(rows) > PAGE_SIZE else None)
+        self._storage = storage
+        self._index = index
+
+    def put(self, file: Path) -> str:
+        """放入新文件, 写完 meta.json 才算存在"""
+
+        id = uuid4().hex
+        folder = self._storage / id
+        folder.mkdir(parents=True)
+
+        shutil.copyfile(file, folder / "raw")
+        meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat(timespec="microseconds")}
+        (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+        with open_index(self._index) as db:
+            index_meta(db, id, meta)
+        return id
+
+    @overload
+    def get(self, id: str) -> File: ...
+    @overload
+    def get(self, id: str, part: Literal["raw"]) -> BinaryIO: ...
+    @overload
+    def get(self, id: str, part: Literal["text"], blocks: tuple[int, int] | None = None) -> list[Block]: ...
+    def get(
+        self, id: str, part: Literal["raw", "text"] | None = None, blocks: tuple[int, int] | None = None
+    ) -> File | BinaryIO | list[Block]:
+        """读取文件, 默认返回元信息
+
+        参数
+        - part: "raw" 返回原件的文件流, 用完要关闭, "text" 返回正文
+        - blocks: 正文块的下标范围, 含头不含尾, 越界的部分忽略
+        """
+
+        folder = self._storage / id
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        if part == "raw":
+            return (folder / "raw").open("rb")
+
+        if part == "text":
+            text = BLOCKS.validate_json((folder / "text.json").read_bytes())
+            start, end = blocks or (0, len(text))
+            return text[max(start, 0) : max(end, 0)]
+
+        desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
+        return File(id=id, desc=desc, **meta)
+
+    def delete(self, id: str) -> None:
+        """删除原件, 正文和描述, 中断后可以再删一次"""
+
+        with open_index(self._index) as db:
+            db.execute("DELETE FROM blocks WHERE id = ?", (id,))
+            db.execute("DELETE FROM fields WHERE id = ?", (id,))
+
+        folder = self._storage / id
+        (folder / "meta.json").unlink(missing_ok=True)
+        if folder.exists():
+            shutil.rmtree(folder)
+
+    def describe(self, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+        """写入一种描述, 再次写入即覆盖, 嵌套对象只保存, 不能筛选"""
+
+        if not name.isidentifier():
+            raise ValueError(f"描述的名称只能用文字, 数字和下划线: {name}")
+
+        folder = self._storage / id / "desc"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{name}.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+        with open_index(self._index) as db:
+            index_desc(db, id, name, records)
+
+    def search(self, query: str, where: Where, k: int) -> list[Hit]:
+        """在 where 范围内按最相关的块给文件排序, 返回前 k 个"""
+
+        scope, params = where_expression(where)
+        expression = match_expression(query)
+        if not expression:
+            return []
+
+        with open_index(self._index) as db:
+            sql = f"SELECT id, n FROM blocks WHERE blocks MATCH ? AND {scope} ORDER BY rank"
+            rows = db.execute(sql, (expression, *params)).fetchall()
+
+        matched: dict[str, list[int]] = {}
+        for id, n in rows:
+            matched.setdefault(id, []).append(n)
+
+        hits = []
+        for id, numbers in list(matched.items())[:k]:
+            blocks = self.get(id, "text")
+            matches = [Match(n=n, text=blocks[n].text, at=blocks[n].at) for n in numbers]
+            hits.append(Hit(**self.get(id).model_dump(), blocks=matches))
+        return hits
+
+    def list(self, where: Where, cursor: str | None = None) -> Page:
+        """分页列出文件, 包括还没解析的"""
+
+        scope, params = where_expression(where)
+        if cursor:
+            scope += " AND (value, id) < (?, ?)"
+            params += cursor.split("/")
+
+        with open_index(self._index) as db:
+            sql = f"""
+                SELECT value, id FROM fields WHERE name = '' AND key = 'created_at' AND {scope}
+                ORDER BY value DESC, id DESC LIMIT ?
+            """
+            rows = db.execute(sql, (*params, PAGE_SIZE + 1)).fetchall()
+
+        page = rows[:PAGE_SIZE]
+        return Page(files=[self.get(id) for _, id in page], cursor="/".join(page[-1]) if len(rows) > PAGE_SIZE else None)
+
+
+def process(core: Core, id: str) -> None:
+    """解析并写入索引, 先写 text.json, 索引丢了才能重建"""
+
+    folder = core._storage / id
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    blocks = parse(folder / "raw", meta["name"])
+    (folder / "text.json").write_bytes(BLOCKS.dump_json(blocks))
+    with open_index(core._index) as db:
+        index_text(db, id, blocks)
+
+
+def rebuild(core: Core) -> None:
+    """从存储重建索引, 中断时旧索引不变"""
+
+    with open_index(core._index) as db:
+        db.execute("DELETE FROM blocks")
+        db.execute("DELETE FROM fields")
+        for file in core._storage.glob("*/meta.json"):
+            folder = file.parent
+            index_meta(db, folder.name, json.loads(file.read_text(encoding="utf-8")))
+            for desc in folder.glob("desc/*.json"):
+                index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
+            if (folder / "text.json").exists():
+                index_text(db, folder.name, BLOCKS.validate_json((folder / "text.json").read_bytes()))
