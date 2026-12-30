@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS fields_by_id ON fields (id, name);
 """
 """blocks 一块一行, n 是块在文本中的下标, 存一份原文, 搜索时就不用读整份 text.json
 
-words 是 blocks 的全文索引, rowid 等于 key, 只存词不存内容, tokenchars 防止编号被 FTS5 再拆开
+words 是 blocks 的全文索引, 每块带上文件名和所在标题, rowid 等于 key, 只存词不存内容, tokenchars 防止编号被 FTS5 再拆开
 
 fields 一个值一行, value 不声明类型, 数字和文本才能各自保持原样, core 自己的字段 name 为空
 """
@@ -37,6 +37,12 @@ OPERATORS = {
 
 CORE_KEYS = {"id", "name", "created_at", "type", "status"}
 """可以筛选的 core 字段"""
+
+TERM_WEIGHT = 5
+"""bm25 的列权重, FTS5 的 k1 写死为 1.2, 调大权重等于调小 k1, 命中的词多比一个词重复多次更靠前"""
+
+CANDIDATES = 1000
+"""先只看最相关的这么多块, 逐块查所属文档很慢"""
 
 PAGE_SIZE = 100
 """每页文档数"""
@@ -146,10 +152,11 @@ def index_text(db: sqlite3.Connection, id: str, parsed: Text) -> None:
     db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, parsed.type))
 
     remove_blocks(db, id)
+    (name,) = db.execute("SELECT value FROM fields WHERE id = ? AND name = '' AND key = 'name'", (id,)).fetchone()
     for n, block in enumerate(parsed.blocks):
         row = (id, n, block.text, block.at.model_dump_json())
         key = db.execute("INSERT INTO blocks (id, n, text, at) VALUES (?, ?, ?, ?)", row).lastrowid
-        text = plain(block.text)
+        text = plain("\n".join([name, *block.at.headings, block.text]))
         words = (key, " ".join(bigrams(text)), " ".join(parts(text)))
         db.execute("INSERT INTO words (rowid, bigrams, parts) VALUES (?, ?, ?)", words)
 
@@ -205,13 +212,18 @@ def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int, blocks
     if not expression:
         return {}
 
-    sql = f"""
-        SELECT id, key FROM words JOIN blocks ON key = words.rowid
-        WHERE words MATCH ? AND {scope} ORDER BY rank, id, n
-    """
+    ranked = f"SELECT rowid, bm25(words, {TERM_WEIGHT}, {TERM_WEIGHT}) AS score FROM words WHERE words MATCH ?"
     matched: dict[str, list[int]] = {}
-    for id, key in db.execute(sql, (expression, *params)):
-        matched.setdefault(id, []).append(key)
+    for source in (f"{ranked} ORDER BY score, rowid LIMIT {CANDIDATES}", ranked):  # 凑不够 k 个文档才看全部
+        matched.clear()
+        sql = f"""
+            SELECT id, key FROM ({source}) AS hits JOIN blocks ON key = hits.rowid
+            WHERE {scope} ORDER BY score, id, n
+        """
+        for id, key in db.execute(sql, (expression, *params)):
+            matched.setdefault(id, []).append(key)
+        if len(matched) >= k:
+            break
     return {id: [read_match(db, key) for key in keys[:blocks]] for id, keys in list(matched.items())[:k]}
 
 
