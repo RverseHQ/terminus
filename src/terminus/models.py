@@ -6,13 +6,22 @@ type Where = dict[str, dict[str, JsonValue]]
 """筛选条件, 例如 {"Access.acl": {"any": ["财务部"]}}, 彼此同时满足"""
 
 
+class Location(BaseModel):
+    """在文件中的位置"""
+
+    page: int | None
+    """文件里的第几页, 只有 PDF 有"""
+    headings: list[str]
+    """所在的各层标题, 从外到里, Excel 是表名"""
+
+
 class Block(BaseModel):
     """文本块"""
 
     text: str
     """Markdown"""
-    at: dict[str, JsonValue]
-    """在文件中的位置, 各格式的字段待定"""
+    at: Location
+    """在文件中的位置"""
 
 
 class Match(Block):

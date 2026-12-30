@@ -215,15 +215,15 @@ dd { margin: 0; }
 
 <section>
   <h2>从文件到文本</h2>
-  <p>每种格式用各自的解析器，但输出只有一种：按顺序排列的块。解析器优先采用现成框架，core 只写适配层。</p>
+  <p>文件由我们自己的 <a href="https://github.com/RverseHQ/radiant">radiant</a> 读成 Markdown，目前支持 docx、xlsx 和 PDF。core 只负责切块：一段、一个标题或表格的一行是一块，按顺序排列。</p>
   <div class="two">
     <div class="panel"><pre>class Block(BaseModel):
     """文本块"""
 
-    text: str     <span class="f"># Markdown, 复杂表格用 HTML</span>
+    text: str     <span class="f"># Markdown</span>
     at: Location  <span class="f"># 在文件中的位置</span></pre></div>
     <div>
-      <p><b>位置按格式区分：</b>PDF 用页码和区域，Word 用第几个段落，PPT 用第几张，Excel 用工作表和行，音频用起止时间。</p>
+      <p><b>位置是人能照着找到的：</b>PDF 有页码，Word 和 PDF 有所在的各层标题，Excel 有表名，行号就在每行的第一格。</p>
       <p><b>位置指向文件，</b>不指向 Markdown 中的字符。重新解析后，已有的引用仍然有效。</p>
       <p><b>文本长期保存。</b>更换检索方式时，不必再次运行 OCR 和视觉模型。</p>
     </div>
@@ -359,7 +359,7 @@ library = Client("https://contracts-library.internal")               <span class
   <h2>留给实验</h2>
   <p>这些都在 core 内部，怎么选都不影响动词。</p>
   <dl>
-    <div><dt>用哪个解析器</dt><dd>先试 Docling。复杂 PDF 和扫描件与 MinerU 对比，采用前先核对它的许可条款。</dd></div>
+    <div><dt>扫描件怎么读</dt><dd>radiant 只读文件里已有的文字，不做 OCR。摸底的制度类 PDF 里纯扫描页占 0.7%，等真有需要再加。</dd></div>
     <div><dt>长文档怎么排序</dt><dd>按整份文档打分，还是按块打分再汇总。现有实测只覆盖短文章。</dd></div>
     <div><dt>要不要加向量</dt><dd>如果 LLM 换了说法仍然经常找不到，再加。</dd></div>
     <div><dt>单机能撑多大规模</dt><dd>10 万篇短文章的查询耗时中位数为 32 毫秒，更大规模需要重测。</dd></div>

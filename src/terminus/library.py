@@ -1,3 +1,4 @@
+import builtins
 import json
 import shutil
 from dataclasses import dataclass
@@ -111,7 +112,7 @@ class Library:
         if folder.exists():
             shutil.rmtree(folder)
 
-    def describe(self, id: str, name: str, records: list[dict[str, JsonValue]]) -> None:
+    def describe(self, id: str, name: str, records: builtins.list[dict[str, JsonValue]]) -> None:
         """写入一种描述, 再次写入即覆盖, 嵌套对象只保存, 不能筛选"""
 
         if not name.isidentifier():
@@ -124,7 +125,7 @@ class Library:
         with open_index(self._index) as db:
             index_desc(db, id, name, records)
 
-    def search(self, query: str, where: Where, k: int) -> list[Hit]:
+    def search(self, query: str, where: Where, k: int) -> builtins.list[Hit]:
         """在 where 范围内按最相关的块给文档排序, 返回前 k 个"""
 
         with open_index(self._index) as db:
@@ -144,7 +145,7 @@ def process(library: Library, id: str) -> None:
     """解析并写入索引, 失败的文档要重试时也用它"""
 
     folder = library._folder(id)
-    text = parse(folder / "file", library.get(id).name)
+    text = parse(folder / "file")
     draft = folder / "text.json.tmp"
     draft.write_text(text.model_dump_json(), encoding="utf-8")
     draft.replace(folder / "text.json")

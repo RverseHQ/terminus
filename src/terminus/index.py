@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from terminus.models import Match, Status, Text, Where
+from terminus.models import Location, Match, Status, Text, Where
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS blocks (key INTEGER PRIMARY KEY, id, n, text, at);
@@ -43,6 +43,14 @@ PAGE_SIZE = 100
 
 TOKEN = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+(?:[-_./][a-z0-9]+)*")
 """一串连续汉字, 或一个英文词, 编号, 数字"""
+
+
+def plain(markdown: str) -> str:
+    """去掉 Markdown 记号, 被格内换行隔开的汉字接回来, 免得搜不到"""
+
+    text = re.sub(r"!\[图片\]|\[\^[^\]]+\]|~~|\\", "", markdown)
+    text = re.sub(r"(?<=[\u4e00-\u9fff])\s*<br>\s*(?=[\u4e00-\u9fff])", "", text)
+    return text.replace("<br>", " ")
 
 
 def bigrams(text: str) -> list[str]:
@@ -126,22 +134,23 @@ def remove_blocks(db: sqlite3.Connection, id: str) -> None:
     db.execute("DELETE FROM blocks WHERE id = ?", (id,))
 
 
-def index_text(db: sqlite3.Connection, id: str, text: Text) -> None:
+def index_text(db: sqlite3.Connection, id: str, parsed: Text) -> None:
     """写入文本和它的状态, 再次写入即覆盖, 文档已被删除时什么也不写"""
 
-    status = Status.FAILED if text.error else Status.READY
+    status = Status.FAILED if parsed.error else Status.READY
     updated = db.execute("UPDATE fields SET value = ? WHERE id = ? AND name = '' AND key = 'status'", (status, id))
     if not updated.rowcount:
         return
 
     db.execute("DELETE FROM fields WHERE id = ? AND name = '' AND key = 'type'", (id,))
-    db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, text.type))
+    db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, parsed.type))
 
     remove_blocks(db, id)
-    for n, block in enumerate(text.blocks):
-        row = (id, n, block.text, json.dumps(block.at, ensure_ascii=False))
+    for n, block in enumerate(parsed.blocks):
+        row = (id, n, block.text, block.at.model_dump_json())
         key = db.execute("INSERT INTO blocks (id, n, text, at) VALUES (?, ?, ?, ?)", row).lastrowid
-        words = (key, " ".join(bigrams(block.text)), " ".join(parts(block.text)))
+        text = plain(block.text)
+        words = (key, " ".join(bigrams(text)), " ".join(parts(text)))
         db.execute("INSERT INTO words (rowid, bigrams, parts) VALUES (?, ?, ?)", words)
 
 
@@ -210,7 +219,7 @@ def read_match(db: sqlite3.Connection, key: int) -> Match:
     """读出命中的块"""
 
     n, text, at = db.execute("SELECT n, text, at FROM blocks WHERE key = ?", (key,)).fetchone()
-    return Match(n=n, text=text, at=json.loads(at))
+    return Match(n=n, text=text, at=Location.model_validate_json(at))
 
 
 def find_documents(db: sqlite3.Connection, where: Where, cursor: str | None) -> tuple[list[str], str | None]:
