@@ -168,7 +168,7 @@ dd { margin: 0; }
     <tbody>
       <tr><td><code class="f">put(file) → id</code></td><td>库</td><td>放入一个文件，得到一个新文档。存好文件就返回，解析在后台进行</td></tr>
       <tr><td><code class="f">list(where, cursor)</code></td><td>库</td><td>分页列出文档，附带描述。可以按字段筛选，条件写成 <code>{}</code> 就是全部文档</td></tr>
-      <tr><td><code class="f">search(query, where, k)</code></td><td>库</td><td>返回排好序的命中，每个命中是一个文档，加上命中的块和它在文件中的位置</td></tr>
+      <tr><td><code class="f">search(query, where, k, blocks)</code></td><td>库</td><td>返回排好序的命中，每个命中是一个文档，加上最相关的几块和它们在文件中的位置</td></tr>
       <tr><td><code class="f">get(id)</code></td><td>库</td><td>取出一个文档，带着元信息、文本的状态和全部描述</td></tr>
       <tr><td><code class="d">describe(id, name, records)</code></td><td>库</td><td>给文档写入一种描述，再次写入即覆盖</td></tr>
       <tr class="group"><td><code class="f">delete(id)</code></td><td>库</td><td>删除文档，连同它的文件、文本和描述</td></tr>
@@ -292,7 +292,7 @@ hits[0].document.text(blocks=(120, 140))</pre></div>
 library = Client("https://contracts-library.internal")               <span class="f"># 以后</span></pre></div>
   <dl>
     <div><dt>进出都是普通数据</dt><dd>只有字符串、数字、JSON 和文件流，没有回调。文档除了字段，只多两个读取的方法。</dd></div>
-    <div><dt>错误有固定类型</dt><dd>例如文档不存在、条件写错了。不把 S3 或 SQLite 的异常直接交给业务。</dd></div>
+    <div><dt>错误有固定类型</dt><dd>文档不存在是 <code>NotFound</code>，还没解析完或解析失败是 <code>NoText</code>，条件写错是 <code>ValueError</code>。不把 S3 或 SQLite 的异常直接交给业务。</dd></div>
     <div><dt>慢操作不阻塞</dt><dd>解析在后台进行，<code>get</code> 给出处理中、可检索或失败，失败时附带原因。</dd></div>
     <div><dt>大内容按需读取</dt><dd>文本按块读，文件用文件流，文档列表分页。</dd></div>
   </dl>
@@ -319,7 +319,7 @@ library = Client("https://contracts-library.internal")               <span class
     {name}.json        <span class="d"># 描述, 名称和字段由业务决定</span></pre></div>
     <div>
       <p><b>放入：</b>先写 <code>file</code>，再写 <code>meta.json</code>。没有 <code>meta.json</code> 的文档视为不存在。</p>
-      <p><b>解析：</b>先写 <code>text.json</code>，失败时写原因，再更新索引。状态记在索引里，和块同时写入，所以可检索就一定搜得到。失败不自动重试。</p>
+      <p><b>解析：</b>先写 <code>text.json</code>，失败时写原因，再更新索引。一份文件读不了，不影响后面的。状态记在索引里，和块同时写入，所以可检索就一定搜得到。失败不自动重试。</p>
       <p><b>描述：</b>先写存储，再更新索引，两者都完成才返回。</p>
       <p><b>删除：</b>先从索引移除，再删 <code>meta.json</code>，最后清理其余内容。</p>
     </div>

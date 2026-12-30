@@ -1,0 +1,53 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" width="160" alt="terminus">
+</picture>
+
+# terminus
+
+放入文件，就能按内容找到它们。支持 docx、xlsx 和 PDF，由 [radiant](https://github.com/RverseHQ/radiant) 读出文字，用 BM25 检索。
+
+它不知道什么是合同、部门或权限：业务给文档附上自己的描述，再用描述收窄搜索范围。
+
+```python
+from pathlib import Path
+
+from terminus import Library, process_pending
+
+library = Library(storage=Path("data/storage"), index=Path("data/index.db"))
+
+id = library.put(Path("采购合同.docx"))
+library.describe(id, "Access", [{"acl": ["财务部"]}])
+process_pending(library)
+
+for hit in library.search("违约责任 逾期付款", where={"Access.acl": {"any": ["财务部"]}}, k=5):
+    for block in hit.blocks:
+        print(hit.document.name, block.at.page, block.at.headings, block.text)
+```
+
+需要 Python 3.14：
+
+```sh
+uv add git+https://github.com/RverseHQ/terminus
+```
+
+## 解析在后台进行
+
+`put` 存好文件就返回。另开一个进程反复调用 `process_pending`，它处理完所有等待的文档就返回，中断后再运行会接着做。
+
+| `document.status` | 含义 | `document.text()` |
+|---|---|---|
+| `pending` | 还没处理完，搜不到 | 抛 `NoText` |
+| `ready` | 可以检索 | 返回全部块 |
+| `failed` | 读不了，原因在 `document.error`，不自动重试 | 抛 `NoText` |
+
+要重试失败的文档，调用 `process(library, id)`。索引坏了或丢了，用 `rebuild(library)` 从存储重建。
+
+## 搜索
+
+- 引号里的必须原样出现：`'"违约责任" 付款'`
+- `where` 必须传，不限范围写 `{}`。条件有 `any`、`gte`、`lte`，同时满足才算
+- 每个命中是一个文档，默认带最相关的 10 块，用 `blocks` 改
+- 想看命中处的上下文，用 `document.text(blocks=(block.n - 5, block.n + 5))`
+
+概念见 [CONTEXT.md](CONTEXT.md)，设计和取舍见 [design.html](design.html)。

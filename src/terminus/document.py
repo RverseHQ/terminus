@@ -5,7 +5,15 @@ from typing import BinaryIO
 
 from pydantic import JsonValue
 
+from terminus.errors import NoText, NotFound
 from terminus.models import Block, Status, Text
+
+
+def check_exists(folder: Path) -> None:
+    """没有 meta.json 视为不存在, 删除中断时会残留这样的目录"""
+
+    if not (folder / "meta.json").exists():
+        raise NotFound(f"文档不存在: {folder.name}")
 
 
 def read_text(folder: Path) -> Text:
@@ -38,15 +46,23 @@ class Document:
     def file(self) -> BinaryIO:
         """打开文件流, 用完要关闭"""
 
+        check_exists(self.folder)
         return (self.folder / "file").open("rb")
 
     def text(self, blocks: tuple[int, int] | None = None) -> list[Block]:
-        """读取文本, 默认全部
+        """读取文本, 默认全部, 没解析完或解析失败时抛 NoText
 
         参数
         - blocks: 块的下标范围, 含头不含尾, 越界的部分忽略
         """
 
-        text = read_text(self.folder).blocks
-        start, end = blocks or (0, len(text))
-        return text[max(start, 0) : max(end, 0)]
+        check_exists(self.folder)
+        if not (self.folder / "text.json").exists():
+            raise NoText(f"还没解析完: {self.name}")
+
+        text = read_text(self.folder)
+        if text.error:
+            raise NoText(f"解析失败: {self.name}: {text.error}")
+
+        start, end = blocks or (0, len(text.blocks))
+        return text.blocks[max(start, 0) : max(end, 0)]

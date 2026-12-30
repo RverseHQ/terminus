@@ -23,6 +23,8 @@ def parse(file: Path) -> Text:
         markdown = radiant.read(data)
     except radiant.ReadError as error:
         return Text(type=None, error=str(error), blocks=[])
+    except Exception as error:  # noqa: BLE001 不能让一个文件挡住后面的
+        return Text(type=None, error=f"解析器出错: {error!r}", blocks=[])
 
     return Text(type=detect_type(data), blocks=split_blocks(markdown))
 

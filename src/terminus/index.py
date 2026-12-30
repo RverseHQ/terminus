@@ -197,8 +197,8 @@ def find_pending(db: sqlite3.Connection) -> list[str]:
     return [id for (id,) in rows]
 
 
-def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dict[str, list[Match]]:
-    """按最相关的块给文档排序, 返回前 k 个文档的 id 和命中的块"""
+def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int, blocks: int) -> dict[str, list[Match]]:
+    """按最相关的块给文档排序, 返回前 k 个文档的 id 和各自最相关的几块"""
 
     scope, params = where_expression(where)
     expression = match_expression(query)
@@ -212,7 +212,7 @@ def find_blocks(db: sqlite3.Connection, query: str, where: Where, k: int) -> dic
     matched: dict[str, list[int]] = {}
     for id, key in db.execute(sql, (expression, *params)):
         matched.setdefault(id, []).append(key)
-    return {id: [read_match(db, key) for key in keys] for id, keys in list(matched.items())[:k]}
+    return {id: [read_match(db, key) for key in keys[:blocks]] for id, keys in list(matched.items())[:k]}
 
 
 def read_match(db: sqlite3.Connection, key: int) -> Match:

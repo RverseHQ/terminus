@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from pydantic import JsonValue
 
-from terminus.document import Document, read_text
+from terminus.document import Document, check_exists, read_text
+from terminus.errors import NotFound
 from terminus.index import (
     clear_index,
     find_blocks,
@@ -60,11 +61,10 @@ class Library:
         self._index = index
 
     def _folder(self, id: str) -> Path:
-        """文档的目录, 没有 meta.json 视为不存在, 删除中断时会残留这样的目录"""
+        """文档的目录"""
 
         folder = self._storage / id
-        if not (folder / "meta.json").exists():
-            raise FileNotFoundError(f"文档不存在: {id}")
+        check_exists(folder)
         return folder
 
     def put(self, file: Path) -> str:
@@ -125,11 +125,18 @@ class Library:
         with open_index(self._index) as db:
             index_desc(db, id, name, records)
 
-    def search(self, query: str, where: Where, k: int) -> builtins.list[Hit]:
-        """在 where 范围内按最相关的块给文档排序, 返回前 k 个"""
+    def search(self, query: str, where: Where, k: int, blocks: int = 10) -> builtins.list[Hit]:
+        """在 where 范围内按最相关的块给文档排序
+
+        参数
+        - query: 引号里的必须原样出现, 其余出现任意一部分即可
+        - where: 筛选条件, 不限范围写 {}
+        - k: 最多返回几个文档
+        - blocks: 每个文档最多带几块, 最相关的在前
+        """
 
         with open_index(self._index) as db:
-            matched = find_blocks(db, query, where, k)
+            matched = find_blocks(db, query, where, k, blocks)
 
         return [Hit(document=self.get(id), blocks=blocks) for id, blocks in matched.items()]
 
@@ -154,7 +161,7 @@ def process(library: Library, id: str) -> None:
 
 
 def process_pending(library: Library) -> None:
-    """处理所有 pending 的文档, 中断后再次运行会接着处理"""
+    """处理所有 pending 的文档, 读不了的标为 failed, 中断后再次运行会接着处理"""
 
     with open_index(library._index) as db:
         ids = find_pending(db)
@@ -167,7 +174,7 @@ def process_pending(library: Library) -> None:
                     index_text(db, id, read_text(folder))
             else:
                 process(library, id)
-        except FileNotFoundError:
+        except NotFound, FileNotFoundError:
             if (folder / "meta.json").exists():
                 raise  # 不是因为文档中途被删
 
