@@ -58,6 +58,21 @@ uv add git+https://github.com/RverseHQ/terminus
 - 在一个文档里接着找，用 `where={"id": {"any": [id]}}`
 - 想看命中处的上下文，用 `document.text(blocks=(block.n - 5, block.n + 5))`
 
+## 查找
+
+`search` 给出最相关的几个文档，`grep` 给出写着这段文字的每一块，不排名，也不限数量：
+
+```python
+library.grep("0.05%", where={})
+library.grep(r"\d+(\.\d+)?%", where={}, regex=True)
+```
+
+- 默认按原样找，区分大小写，写正则要加 `regex=True`
+- 不查文件名，也不查划掉的字
+- 没找到不等于没有：没解析完的、解析失败的文档和扫描页都查不到
+- 写得不好的正则会卡住整个进程，而且无法超时中断。正则来自用户或 LLM 时，放到单独的进程里跑
+- 每次都逐块扫描，八千多份文档约 2 秒，用 `where` 缩小范围会快很多
+
 概念见 [CONTEXT.md](CONTEXT.md)，设计和取舍见 [design.html](design.html)。
 
 [^terminus]: “A circle has no end.” 阿西莫夫《第二基地》，寻找第二基地的线索。端点星（Terminus）是第一基地所在，悬在银河边缘。书里凭一句话，寻遍银河；terminus 凭几个词，寻遍文件。

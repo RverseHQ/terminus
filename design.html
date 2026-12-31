@@ -169,6 +169,7 @@ dd { margin: 0; }
       <tr><td><code class="f">put(file) → id</code></td><td>库</td><td>放入一个文件，得到一个新文档。存好文件就返回，解析在后台进行</td></tr>
       <tr><td><code class="f">list(where, cursor)</code></td><td>库</td><td>分页列出文档，附带描述。可以按字段筛选，条件写成 <code>{}</code> 就是全部文档</td></tr>
       <tr><td><code class="f">search(query, where, k, blocks)</code></td><td>库</td><td>返回排好序的命中，每个命中是一个文档，加上最相关的几块和它们在文件中的位置</td></tr>
+      <tr><td><code class="f">grep(pattern, where, regex)</code></td><td>库</td><td>返回写着这段文字的每一块，按原文顺序，不排名，也不限数量</td></tr>
       <tr><td><code class="f">get(id)</code></td><td>库</td><td>取出一个文档，带着元信息、文本的状态和全部描述</td></tr>
       <tr><td><code class="d">describe(id, name, records)</code></td><td>库</td><td>给文档写入一种描述，再次写入即覆盖</td></tr>
       <tr class="group"><td><code class="f">delete(id)</code></td><td>库</td><td>删除文档，连同它的文件、文本和描述</td></tr>
@@ -224,7 +225,7 @@ dd { margin: 0; }
     at: Location  <span class="f"># 在文件中的位置</span></pre></div>
     <div>
       <p><b>位置是人能照着找到的：</b>PDF 有页码，Word 和 PDF 有所在的各层标题，Excel 有表名，行号就在每行的第一格。</p>
-      <p><b>位置指向文件，</b>不指向 Markdown 中的字符。重新解析后，已有的引用仍然有效。</p>
+      <p><b>位置指向文件，</b>不指向 Markdown 中的字符。引用同时存下位置和原文，重新解析后靠原文找回。</p>
       <p><b>文本长期保存。</b>更换检索方式时，不必再次运行 OCR 和视觉模型。</p>
     </div>
   </div>
@@ -242,18 +243,17 @@ dd { margin: 0; }
     }</span>,
     k=100,
 )</pre></div>
-    <div class="panel"><h3>在候选里精确查找，再阅读</h3><pre>hits = search(
-    '"0.05%"',  <span class="f"># 引号表示精确匹配</span>
+    <div class="panel"><h3>在候选里精确查找，再阅读</h3><pre>hits = grep(
+    "0.05%",  <span class="f"># 一字不差, 每一处都返回</span>
     <span class="d">where={
         "Access.acl": {"any": ["财务部"]},
         "id": {"any": candidates},
     }</span>,
-    k=20,
 )
 hits[0].document.text(blocks=(120, 140))</pre></div>
   </div>
   <p style="margin-top:20px"><b>描述不决定怎么搜，只限定在哪里搜。</b>结果会带上描述，业务可以直接展示，或据此判断优先级。条件只有"包含任一"和"数值或日期范围"，彼此同时满足，并且在排序之前执行。</p>
-  <p><b>中文按两个字滑动切分。</b>"违约责任"切成"违约、约责、责任"，不需要词典，同一个索引还能做精确匹配。英文和编号整体保留，并另存拆开的部分。</p>
+  <p><b>中文按两个字滑动切分。</b>"违约责任"切成"违约、约责、责任"，不需要词典，同一个索引还能找连着出现的词。标点不进索引，所以精确查找不走索引，直接扫描原文。英文和编号整体保留，并另存拆开的部分。</p>
   <p><b>相同的块只存一份。</b>套用同一模板的文档大半文字相同，分开存会让索引大好几倍，搜索也跟着变慢。文件名也是文档的一块，文档按最相关的一块排序，所以一块怎么计分只取决于它自己，不受别的文档影响。</p>
 </section>
 

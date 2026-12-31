@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from collections.abc import Generator, Iterable
 from contextlib import closing, contextmanager
@@ -10,7 +11,7 @@ from pydantic import JsonValue
 
 from terminus.errors import StaleIndex
 from terminus.models import Block, Location, Match, Status, Text, Where
-from terminus.words import any_of, bigrams, match_expression, parts, plain
+from terminus.words import any_of, bigrams, match_expression, parts, plain, visible
 
 SCHEMA = """
 CREATE TABLE texts (key INTEGER PRIMARY KEY, digest UNIQUE, text, headings);
@@ -259,6 +260,26 @@ def read_matches(db: sqlite3.Connection, query: str, ids: list[str], limit: int)
     for id, n, text, page, headings in db.execute(sql, (any_of(query), json.dumps(ids), json.dumps(ids))):
         if len(matches[id]) < limit:
             matches[id].append(Match(n=n, text=text, at=Location(page=page, headings=json.loads(headings))))
+    return matches
+
+
+def scan_blocks(db: sqlite3.Connection, pattern: re.Pattern[str], where: Where) -> dict[str, list[Match]]:
+    """逐块比对原文, 不经过全文索引, 分词会丢掉标点, 文档从新到旧, 块按原文顺序"""
+
+    scope, params = where_expression(where)
+    scope = f"SELECT id FROM fields WHERE {scope}"
+    inside = f"SELECT key, text FROM texts WHERE key IN (SELECT key FROM blocks WHERE id IN ({scope}))"
+    keys = [key for key, text in db.execute(inside, params) if pattern.search(visible(text))]
+
+    sql = f"""
+        SELECT id, n, text, page, headings FROM blocks JOIN texts USING (key)
+        JOIN (SELECT id, value AS created_at FROM fields WHERE name = '' AND key = 'created_at') USING (id)
+        WHERE key IN (SELECT value FROM json_each(?)) AND id IN ({scope}) AND n <> {NAME}
+        ORDER BY created_at DESC, id DESC, n
+    """
+    matches: dict[str, list[Match]] = {}
+    for id, n, text, page, headings in db.execute(sql, (json.dumps(keys), *params)):
+        matches.setdefault(id, []).append(Match(n=n, text=text, at=Location(page=page, headings=json.loads(headings))))
     return matches
 
 

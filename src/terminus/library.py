@@ -20,10 +20,12 @@ from terminus.index import (
     index_text,
     merge_words,
     open_index,
+    scan_blocks,
     unindex,
 )
 from terminus.models import Match, Status, Where
 from terminus.parse import parse
+from terminus.words import pattern_of
 
 
 @dataclass
@@ -33,7 +35,7 @@ class Hit:
     document: Document
     """命中的文档"""
     blocks: list[Match]
-    """命中的块, 最相关的在前"""
+    """命中的块, search 最相关的在前, grep 按原文顺序"""
 
 
 @dataclass
@@ -136,6 +138,23 @@ class Library:
 
         with open_index(self._index) as db:
             matched = find_blocks(db, query, where, k, blocks)
+
+        return [Hit(document=self.get(id), blocks=blocks) for id, blocks in matched.items()]
+
+    def grep(self, pattern: str, where: Where, regex: bool = False) -> builtins.list[Hit]:
+        """找出 where 范围内每一个写着 pattern 的块, 新放入的文档在前
+
+        只查得到 ready 的文档里读得出的文字, 不查文件名, 也不查划掉的字
+
+        参数
+        - pattern: 默认按原样找, 区分大小写, 写正则要加 regex=True
+        - where: 筛选条件, 不限范围写 {}
+        - regex: 按正则找, 写得不好的正则会卡住整个进程, 且无法超时中断
+        """
+
+        compiled = pattern_of(pattern, regex)
+        with open_index(self._index) as db:
+            matched = scan_blocks(db, compiled, where)
 
         return [Hit(document=self.get(id), blocks=blocks) for id, blocks in matched.items()]
 
