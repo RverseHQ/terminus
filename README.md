@@ -41,14 +41,15 @@ uv add git+https://github.com/RverseHQ/terminus
 | `ready` | 可以检索 | 返回全部块 |
 | `failed` | 读不了，原因在 `document.error`，不自动重试 | 抛 `NoText` |
 
-要重试失败的文档，调用 `process(library, id)`。索引坏了或丢了，用 `rebuild(library)` 从存储重建。
+要重试失败的文档，调用 `process(library, id)`。索引坏了或丢了，用 `rebuild(library)` 从存储重建。升级后遇到 `StaleIndex`，说明索引的结构变了，也用它重建，不用重新解析。
 
 ## 搜索
 
-- 引号里的必须原样出现：`'"违约责任" 付款'`
+- 引号里的必须在文档里原样出现：`'"违约责任" 付款'`
 - `where` 必须传，不限范围写 `{}`。条件有 `any`、`gte`、`lte`，同时满足才算
 - 文件名和所在标题也参与搜索，所以文件要起能说明内容的名字
-- 每个命中是一个文档，默认带最相关的 10 块，用 `blocks` 改
+- 每个命中是一个文档，默认带最相关的 10 块，用 `blocks` 改。只有文件名命中时没有块
+- 在一个文档里接着找，用 `where={"id": {"any": [id]}}`
 - 想看命中处的上下文，用 `document.text(blocks=(block.n - 5, block.n + 5))`
 
 概念见 [CONTEXT.md](CONTEXT.md)，设计和取舍见 [design.html](design.html)。

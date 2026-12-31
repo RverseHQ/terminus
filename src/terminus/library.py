@@ -11,7 +11,6 @@ from pydantic import JsonValue
 from terminus.document import Document, check_exists, read_text
 from terminus.errors import NotFound
 from terminus.index import (
-    clear_index,
     find_blocks,
     find_documents,
     find_pending,
@@ -19,6 +18,7 @@ from terminus.index import (
     index_desc,
     index_meta,
     index_text,
+    merge_words,
     open_index,
     unindex,
 )
@@ -70,15 +70,14 @@ class Library:
     def put(self, file: Path) -> str:
         """放入文件, 得到新文档, 写完 meta.json 才算存在"""
 
-        id = uuid4().hex
-        folder = self._storage / id
-        folder.mkdir(parents=True)
+        with open_index(self._index) as db:  # 旧索引在这里就报错, 不会留下半份文件
+            id = uuid4().hex
+            folder = self._storage / id
+            folder.mkdir(parents=True)
 
-        shutil.copyfile(file, folder / "file")
-        meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat(timespec="microseconds")}
-        (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-
-        with open_index(self._index) as db:
+            shutil.copyfile(file, folder / "file")
+            meta = {"name": file.name, "created_at": datetime.now(UTC).isoformat(timespec="microseconds")}
+            (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
             index_meta(db, id, meta)
         return id
 
@@ -182,8 +181,7 @@ def process_pending(library: Library) -> None:
 def rebuild(library: Library) -> None:
     """从存储重建索引, 中断时旧索引不变"""
 
-    with open_index(library._index) as db:
-        clear_index(db)
+    with open_index(library._index, clear=True) as db:
         for file in library._storage.glob("*/meta.json"):
             folder = file.parent
             index_meta(db, folder.name, json.loads(file.read_text(encoding="utf-8")))
@@ -191,3 +189,4 @@ def rebuild(library: Library) -> None:
                 index_desc(db, folder.name, desc.stem, json.loads(desc.read_text(encoding="utf-8")))
             if (folder / "text.json").exists():
                 index_text(db, folder.name, read_text(folder))
+        merge_words(db)
