@@ -271,11 +271,11 @@ def scan_blocks(db: sqlite3.Connection, pattern: re.Pattern[str], where: Where) 
     inside = f"SELECT key, text FROM texts WHERE key IN (SELECT key FROM blocks WHERE id IN ({scope}))"
     keys = [key for key, text in db.execute(inside, params) if pattern.search(visible(text))]
 
+    created_at = "SELECT value FROM fields WHERE id = blocks.id AND name = '' AND key = 'created_at'"
     sql = f"""
         SELECT id, n, text, page, headings FROM blocks JOIN texts USING (key)
-        JOIN (SELECT id, value AS created_at FROM fields WHERE name = '' AND key = 'created_at') USING (id)
         WHERE key IN (SELECT value FROM json_each(?)) AND id IN ({scope}) AND n <> {NAME}
-        ORDER BY created_at DESC, id DESC, n
+        ORDER BY ({created_at}) DESC, id DESC, n
     """
     matches: dict[str, list[Match]] = {}
     for id, n, text, page, headings in db.execute(sql, (json.dumps(keys), *params)):
