@@ -5,7 +5,7 @@
 
 # terminus
 
-放入文件，就能按内容找到它们。支持 docx、xlsx 和 PDF，由 [radiant](https://github.com/RverseHQ/radiant) 读出文字，用 BM25 检索。
+放入文件，就能按内容找到它们。支持 docx、doc、xlsx 和 PDF，由 [radiant](https://github.com/RverseHQ/radiant) 读出文字，用 BM25 检索。
 
 它不知道什么是合同、部门或权限：业务给文档附上自己的描述，再用描述收窄搜索范围。
 

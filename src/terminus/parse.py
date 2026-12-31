@@ -34,6 +34,8 @@ def detect_type(data: bytes) -> str:
 
     if b"%PDF-" in data[:1024]:
         return "pdf"
+    if data.startswith(b"\xd0\xcf\x11\xe0"):
+        return "doc"
     return "xlsx" if b"xl/worksheets/" in data else "docx"
 
 

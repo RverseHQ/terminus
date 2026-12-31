@@ -131,7 +131,7 @@ wheels = [
 [[package]]
 name = "radiant"
 version = "0.1.0"
-source = { git = "https://github.com/RverseHQ/radiant#d9efc2ab47291de776bc6cb37f48543e3ecfd637" }
+source = { git = "https://github.com/RverseHQ/radiant#239d2219462a3c34ee9d72ddaccdfe0f1dbb0fcc" }
 dependencies = [
     { name = "pypdfium2" },
 ]
