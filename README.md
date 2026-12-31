@@ -1,9 +1,15 @@
+<div align="center">
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo-light.svg" width="160" alt="terminus">
+  <img src="assets/logo-light.svg" width="160" alt="">
 </picture>
 
 # terminus
+
+*圆没有尽头。*[^terminus]
+
+</div>
 
 放入文件，就能按内容找到它们。支持 docx、doc、xlsx 和 PDF，由 [radiant](https://github.com/RverseHQ/radiant) 读出文字，用 BM25 检索。
 
@@ -53,3 +59,5 @@ uv add git+https://github.com/RverseHQ/terminus
 - 想看命中处的上下文，用 `document.text(blocks=(block.n - 5, block.n + 5))`
 
 概念见 [CONTEXT.md](CONTEXT.md)，设计和取舍见 [design.html](design.html)。
+
+[^terminus]: “A circle has no end.” 阿西莫夫《第二基地》，寻找第二基地的线索。端点星（Terminus）是第一基地所在，悬在银河边缘。书里凭一句话，寻遍银河；terminus 凭几个词，寻遍文件。
