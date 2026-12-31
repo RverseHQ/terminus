@@ -72,6 +72,19 @@ def match_expression(query: str) -> str:
 
 
 def exact_phrases(query: str) -> list[str]:
-    """引号里的内容"""
+    """引号里的内容, 首尾落单的汉字在原文里可能和旁边的字切成一个词, 所以开头的不管, 末尾的只比前缀"""
 
-    return [f'"{" ".join(tokens)}"' for phrase in re.findall(r'"([^"]+)"', query) if (tokens := bigrams(phrase))]
+    phrases = []
+    for phrase in re.findall(r'"([^"]+)"', query):
+        tokens = bigrams(phrase)
+        if len(tokens) > 1 and is_lone(tokens[0]):
+            tokens = tokens[1:]
+        if tokens:
+            phrases.append(f'"{" ".join(tokens)}"' + ("*" if is_lone(tokens[-1]) else ""))
+    return phrases
+
+
+def is_lone(token: str) -> bool:
+    """落单的汉字"""
+
+    return len(token) == 1 and token >= "\u4e00"
