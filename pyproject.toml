@@ -8,7 +8,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-radiant = { git = "https://github.com/RverseHQ/radiant" }
+radiant = { git = "https://github.com/RverseHQ/radiant", tag = "0.1.0" }
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]

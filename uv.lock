@@ -131,7 +131,7 @@ wheels = [
 [[package]]
 name = "radiant"
 version = "0.1.0"
-source = { git = "https://github.com/RverseHQ/radiant#239d2219462a3c34ee9d72ddaccdfe0f1dbb0fcc" }
+source = { git = "https://github.com/RverseHQ/radiant?tag=0.1.0#fa4e10b9ef199584bba687e978baedfb2170fafa" }
 dependencies = [
     { name = "pypdfium2" },
 ]
@@ -148,7 +148,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "radiant", git = "https://github.com/RverseHQ/radiant" },
+    { name = "radiant", git = "https://github.com/RverseHQ/radiant?tag=0.1.0" },
 ]
 
 [[package]]
