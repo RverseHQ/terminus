@@ -48,7 +48,7 @@ OPERATORS = {
 }
 """筛选方式, SQLite 认为文本总是大于数字, 所以范围只跟同类的值比"""
 
-CORE_KEYS = {"id", "name", "created_at", "type", "status"}
+CORE_KEYS = {"id", "name", "created_at", "status"}
 """可以筛选的 core 字段"""
 
 TERM_WEIGHT = 5
@@ -162,9 +162,6 @@ def index_text(db: sqlite3.Connection, id: str, parsed: Text) -> None:
     if not updated.rowcount:
         return
 
-    db.execute("DELETE FROM fields WHERE id = ? AND name = '' AND key = 'type'", (id,))
-    db.execute("INSERT INTO fields VALUES (?, '', 'type', ?)", (id, parsed.type))
-
     blocks = dict(enumerate(parsed.blocks))
     if not parsed.error:
         (name,) = db.execute("SELECT value FROM fields WHERE id = ? AND name = '' AND key = 'name'", (id,)).fetchone()
@@ -198,12 +195,11 @@ def merge_words(db: sqlite3.Connection) -> None:
     db.execute("INSERT INTO words (words) VALUES ('optimize')")
 
 
-def find_state(db: sqlite3.Connection, id: str) -> tuple[Status, str | None]:
-    """文本的状态和格式, 索引里没有就是还搜不到, 算作 pending"""
+def find_state(db: sqlite3.Connection, id: str) -> Status:
+    """文本的状态, 索引里没有就是还搜不到, 算作 pending"""
 
-    rows = db.execute("SELECT key, value FROM fields WHERE id = ? AND name = ''", (id,))
-    fields = dict(rows.fetchall())
-    return Status(fields.get("status", Status.PENDING)), fields.get("type")
+    row = db.execute("SELECT value FROM fields WHERE id = ? AND name = '' AND key = 'status'", (id,)).fetchone()
+    return Status(row[0]) if row else Status.PENDING
 
 
 def find_pending(db: sqlite3.Connection) -> list[str]:

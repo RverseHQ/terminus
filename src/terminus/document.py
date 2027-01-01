@@ -34,8 +34,6 @@ class Document:
     """放进 core 的时间, 不是签署或发布时间"""
     status: Status
     """文本的状态"""
-    type: str | None
-    """文本实际按什么格式解析"""
     error: str | None
     """解析失败的原因"""
     desc: dict[str, list[dict[str, JsonValue]]]

@@ -90,13 +90,12 @@ class Library:
         meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         desc = {file.stem: json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("desc/*.json")}
         with open_index(self._index) as db:
-            status, type = find_state(db, id)
+            status = find_state(db, id)
         return Document(
             id=id,
             name=meta["name"],
             created_at=datetime.fromisoformat(meta["created_at"]),
             status=status,
-            type=type,
             error=read_text(folder).error if status == Status.FAILED else None,
             desc=desc,
             folder=folder,

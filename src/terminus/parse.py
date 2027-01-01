@@ -22,21 +22,11 @@ def parse(file: Path) -> Text:
     try:
         markdown = radiant.read(data)
     except radiant.ReadError as error:
-        return Text(type=None, error=str(error), blocks=[])
+        return Text(error=str(error), blocks=[])
     except Exception as error:  # noqa: BLE001 不能让一个文件挡住后面的
-        return Text(type=None, error=f"解析器出错: {error!r}", blocks=[])
+        return Text(error=f"解析器出错: {error!r}", blocks=[])
 
-    return Text(type=detect_type(data), blocks=split_blocks(markdown))
-
-
-def detect_type(data: bytes) -> str:
-    """已经读得出来的文件是哪种格式"""
-
-    if b"%PDF-" in data[:1024]:
-        return "pdf"
-    if data.startswith(b"\xd0\xcf\x11\xe0"):
-        return "doc"
-    return "xlsx" if b"xl/worksheets/" in data else "docx"
+    return Text(blocks=split_blocks(markdown))
 
 
 def split_blocks(markdown: str) -> list[Block]:

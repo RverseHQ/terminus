@@ -152,7 +152,7 @@ dd { margin: 0; }
       <tr class="group"><td><b>库</b></td><td>一个业务使用一个，彼此独立</td><td><code>storage, index</code></td><td>业务</td><td>文档可以放入和删除</td></tr>
       <tr class="group"><td><b>文档</b></td><td>库里的一个个体，有自己的 id</td><td><code>id, name, created_at</code></td><td>core 在放入时记录</td><td>不能</td></tr>
       <tr><td><b class="f">文件</b></td><td>放进来的那份原始内容，恰好一份</td><td>无</td><td>业务</td><td>不能</td></tr>
-      <tr><td><b class="f">文本</b></td><td>从文件里读出来的文字，放入后在后台生成</td><td><code>type, status, blocks</code></td><td>core</td><td>可以重新解析</td></tr>
+      <tr><td><b class="f">文本</b></td><td>从文件里读出来的文字，放入后在后台生成</td><td><code>status, blocks</code></td><td>core</td><td>可以重新解析</td></tr>
       <tr><td><b class="d">描述</b></td><td>业务对文档的说明，可以有多种，也可以没有</td><td><code>name, records</code></td><td>业务</td><td>按名称整体替换</td></tr>
     </tbody>
   </table></div>
@@ -186,12 +186,12 @@ dd { margin: 0; }
     <thead><tr><th>字段</th><th>属于谁</th><th>谁记录</th><th>特点</th></tr></thead>
     <tbody>
       <tr><td><code class="f">id, name, created_at</code></td><td>文档，合称元信息</td><td>core</td><td>放入时定下，不再改变</td></tr>
-      <tr><td><code class="f">type, status</code></td><td>文本</td><td>core</td><td>随解析改变，业务只读</td></tr>
+      <tr><td><code class="f">status</code></td><td>文本</td><td>core</td><td>随解析改变，业务只读</td></tr>
       <tr><td>上传人、所属部门、生效日期、文件大小等</td><td>描述</td><td>业务</td><td>任意模型，core 不预设，也不校验</td></tr>
     </tbody>
   </table></div>
-  <p style="margin-top:20px">core 只记录这五项。是否通用不是标准，同时满足两条才由 core 记录：core 自己知道；去掉以后，有动词无法正常工作，或者信息再也找不回。</p>
-  <p><code>type</code> 是 core 实际按什么格式解析。<code>status</code> 是处理中、可检索或失败，失败时附带原因。<code>created_at</code> 只表示放进 core 的时间。签署、发布或在旧系统中的上传日期，由业务写进描述。</p>
+  <p style="margin-top:20px">core 只记录这四项。是否通用不是标准，同时满足两条才由 core 记录：core 自己知道；去掉以后，有动词无法正常工作，或者信息再也找不回。</p>
+  <p><code>status</code> 是处理中、可检索或失败，失败时附带原因。<code>created_at</code> 只表示放进 core 的时间。签署、发布或在旧系统中的上传日期，由业务写进描述。</p>
   <p>这些字段都能筛选，也都会随结果返回。业务的字段带描述的名称，不会和 core 的重名：</p>
   <div class="panel"><pre>list(where={
     <span class="f">"created_at": {"gte": "2026-12-01"}</span>,

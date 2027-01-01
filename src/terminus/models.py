@@ -34,8 +34,6 @@ class Match(Block):
 class Text(BaseModel):
     """文本, 也是 text.json 的格式"""
 
-    type: str | None
-    """实际按什么格式解析, 认不出时为空"""
     error: str | None = None
     """解析失败的原因"""
     blocks: list[Block]
